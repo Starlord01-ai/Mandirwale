@@ -1,0 +1,585 @@
+// js/components/admin.js — Comprehensive Admin Dashboard & Import/Export Suite
+
+import { state, saveLocalStore, compressImageToWebP } from '../state.js';
+import {
+  adminLogin, saveState, uploadImageFile, getDiagnostics,
+  describeImageWithAI, generateAIDescription, setupTotp,
+  confirmTotp, disableTotp, getTotpStatus
+} from '../api.js';
+import { extractImagesFromPDF } from '../pdf-importer.js';
+
+let pendingPdfImages = [];
+
+export function openAdminModal() {
+  const modal = document.getElementById('admin-modal');
+  if (!modal) return;
+
+  if (state.authToken) {
+    renderAdminDashboard();
+  } else {
+    renderAdminLogin();
+  }
+  modal.classList.add('open');
+}
+
+export function closeAdminModal() {
+  const modal = document.getElementById('admin-modal');
+  if (modal) modal.classList.remove('open');
+}
+
+function renderAdminLogin() {
+  const body = document.getElementById('admin-modal-body');
+  if (!body) return;
+
+  body.innerHTML = `
+    <div style="max-width:380px;margin:1rem auto;padding:1rem">
+      <div style="text-align:center;margin-bottom:1.2rem">
+        <div style="font-size:2rem;margin-bottom:.3rem">🔒</div>
+        <h3 style="margin:0 0 .3rem">Admin Dashboard Login</h3>
+        <p style="color:var(--muted);font-size:.82rem;margin:0">Enter password to access product & catalog controls.</p>
+      </div>
+
+      <div class="form-grid">
+        <label>Admin Password
+          <input type="password" class="input" id="login-password" placeholder="Default: marble123">
+        </label>
+        
+        <label id="totp-input-group" style="display:none">2FA Authenticator Code
+          <input type="text" class="input" id="login-totp" placeholder="6-digit TOTP code">
+        </label>
+      </div>
+
+      <div class="attempts-bar" style="margin-top:1rem">
+        <div class="attempts-fill" id="login-attempts-fill" style="width:0%"></div>
+      </div>
+      <div id="login-error" style="color:#8d1f14;font-size:.8rem;margin-top:.4rem;text-align:center"></div>
+
+      <button class="btn primary" id="login-submit-btn" style="width:100%;margin-top:1rem">Unlock Dashboard</button>
+    </div>
+  `;
+
+  document.getElementById('login-submit-btn')?.addEventListener('click', handleAdminLoginSubmit);
+}
+
+async function handleAdminLoginSubmit() {
+  const pw = document.getElementById('login-password')?.value || '';
+  const totp = document.getElementById('login-totp')?.value || '';
+  const errDiv = document.getElementById('login-error');
+
+  if (!pw) {
+    if (errDiv) errDiv.textContent = 'Please enter admin password.';
+    return;
+  }
+
+  try {
+    const res = await adminLogin(pw, totp);
+    if (res.requireTotp) {
+      document.getElementById('totp-input-group').style.display = 'grid';
+      if (errDiv) errDiv.textContent = 'Enter your 6-digit Authenticator app code.';
+      return;
+    }
+
+    state.authToken = res.token || 'dev-session';
+    localStorage.setItem('mandirwale_token', state.authToken);
+    window.showToast('Logged in successfully!');
+    renderAdminDashboard();
+  } catch (e) {
+    if (errDiv) errDiv.textContent = e.message;
+  }
+}
+
+async function renderAdminDashboard() {
+  const body = document.getElementById('admin-modal-body');
+  if (!body) return;
+
+  const diag = await getDiagnostics();
+
+  body.innerHTML = `
+    <!-- Diagnostics Banner -->
+    <div style="background:var(--ink);color:var(--paper);padding:.8rem 1rem;border-radius:6px;margin-bottom:1rem;font-size:.8rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem">
+      <div>
+        <strong>Storage Engine:</strong> <span style="color:var(--gold2)">${diag?.activeStorageEngine || 'Local IndexedDB'}</span> &nbsp;|&nbsp;
+        <strong>R2:</strong> ${diag?.r2Bound ? '✅ Bound' : '⚠️ Not Bound'} &nbsp;|&nbsp;
+        <strong>KV:</strong> ${diag?.kvBound ? '✅ Bound' : '⚠️ Not Bound'} &nbsp;|&nbsp;
+        <strong>Groq AI:</strong> ${diag?.groqConfigured ? '✅ Active' : '⚠️ Not Set'}
+      </div>
+      <button class="btn small danger" id="admin-logout-btn">Logout</button>
+    </div>
+
+    <!-- Admin Tabs -->
+    <div class="admin-tabs">
+      <button class="active" data-admin-tab="products">📦 Products (${state.products.length})</button>
+      <button data-admin-tab="imports">📄 PDF / File Import & Export</button>
+      <button data-admin-tab="gallery">🖼️ Gallery (${state.gallery.length})</button>
+      <button data-admin-tab="settings">⚙️ Settings</button>
+      <button data-admin-tab="security">🔐 Security & 2FA</button>
+    </div>
+
+    <!-- TAB 1: PRODUCTS -->
+    <div class="admin-tab-content active" id="tab-products">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;flex-wrap:wrap;gap:.5rem">
+        <button class="btn primary" id="btn-add-new-product">+ Add New Product</button>
+        <button class="btn danger" id="btn-bulk-delete" style="display:none">🗑 Delete Selected</button>
+        <button class="btn primary" id="btn-save-all-state">💾 Save All Changes</button>
+      </div>
+
+      <!-- Add Product Form Container -->
+      <div id="add-product-form-container" style="display:none;background:var(--stone);padding:1rem;border-radius:8px;margin-bottom:1rem">
+        <h4 style="margin:0 0 .8rem;font-family:var(--font-serif)">Add New Product Listing</h4>
+        <div class="form-grid">
+          <label>Product Title <input class="input" id="new-p-name" placeholder="e.g. Hand-Carved Makrana Mandir"></label>
+          <label>Category
+            <select class="select" id="new-p-category">
+              <option value="Marble Temple">Marble Temple</option>
+              <option value="Murti / Idol">Murti / Idol</option>
+              <option value="Corian Mandir">Corian Mandir</option>
+              <option value="Custom">Custom</option>
+            </select>
+          </label>
+          <label>Material
+            <select class="select" id="new-p-material">
+              <option value="Makrana Marble">Makrana Marble</option>
+              <option value="Vietnam White">Vietnam White</option>
+              <option value="Black Granite">Black Granite</option>
+              <option value="Corian">Corian</option>
+            </select>
+          </label>
+          <label>Dimensions / Size <input class="input" id="new-p-size" placeholder="e.g. 4ft x 2.5ft x 6ft"></label>
+          <label>Price (₹) <input type="number" class="input" id="new-p-price" placeholder="e.g. 45000"></label>
+          <label class="full">Product Photo
+            <div style="display:flex;gap:.5rem">
+              <input class="input" id="new-p-image" placeholder="Image URL or upload below">
+              <button class="btn" id="btn-upload-new-img">Upload Photo</button>
+              <button class="btn ai" id="btn-ai-vision-new" title="Scan photo with Groq Vision AI">✨ Vision AI Scan</button>
+            </div>
+          </label>
+          <label class="full">Description <textarea class="textarea" id="new-p-desc" placeholder="Product details..."></textarea></label>
+        </div>
+        <div style="display:flex;gap:.5rem;margin-top:.8rem;justify-content:flex-end">
+          <button class="btn primary" id="btn-save-new-product">Save Product</button>
+          <button class="btn" id="btn-cancel-new-product">Cancel</button>
+        </div>
+      </div>
+
+      <!-- Products List -->
+      <div style="max-height:55vh;overflow-y:auto">
+        <table style="width:100%;border-collapse:collapse;font-size:.82rem">
+          <thead>
+            <tr style="background:var(--ink);color:var(--paper);text-align:left">
+              <th style="padding:.6rem"><input type="checkbox" id="admin-select-all"></th>
+              <th style="padding:.6rem">Image</th>
+              <th style="padding:.6rem">Product Name</th>
+              <th style="padding:.6rem">Category</th>
+              <th style="padding:.6rem">Price</th>
+              <th style="padding:.6rem;text-align:right">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${state.products.map(p => `
+              <tr style="border-bottom:1px solid var(--line)">
+                <td style="padding:.6rem"><input type="checkbox" class="product-cb" data-id="${p.id}"></td>
+                <td style="padding:.6rem"><img src="${p.image}" width="40" height="40" style="object-fit:cover;border-radius:4px"></td>
+                <td style="padding:.6rem"><strong>${p.name}</strong><br><span style="color:var(--muted);font-size:.72rem">${p.material}</span></td>
+                <td style="padding:.6rem">${p.category}</td>
+                <td style="padding:.6rem">₹${p.price ? p.price.toLocaleString('en-IN') : 'Request'}</td>
+                <td style="padding:.6rem;text-align:right">
+                  <button class="btn small" onclick="window.toggleFeatured('${p.id}')">${p.featured ? '★' : '☆'}</button>
+                  <button class="btn small" onclick="window.toggleSold('${p.id}')">${p.sold ? 'Sold' : 'Avail'}</button>
+                  <button class="btn small" onclick="window.duplicateProduct('${p.id}')">⧉</button>
+                  <button class="btn small danger" onclick="window.deleteProduct('${p.id}')">✕</button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- TAB 2: PDF & FILE IMPORT / EXPORT SUITE -->
+    <div class="admin-tab-content" id="tab-imports">
+      <h4 style="font-family:var(--font-serif);margin:0 0 .8rem">📄 PDF Brochure & Catalog Import / Export Suite</h4>
+      
+      <!-- Export Options -->
+      <div style="background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:1rem;margin-bottom:1.2rem">
+        <h5 style="margin:0 0 .5rem">Export Catalog Backup</h5>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+          <button class="btn primary" id="btn-export-json">⬇ Export JSON Backup</button>
+          <button class="btn" id="btn-export-csv">⬇ Export CSV Table</button>
+          <button class="btn" id="btn-export-pdf-cat">⬇ Export PDF Catalog Sheet</button>
+        </div>
+      </div>
+
+      <!-- PDF Image Extraction Tool -->
+      <div style="background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:1rem;margin-bottom:1.2rem">
+        <h5 style="margin:0 0 .4rem">📥 PDF Brochure Image Extractor</h5>
+        <p style="color:var(--muted);font-size:.82rem;margin:0 0 .8rem">Upload any catalog PDF file. Extracts all pages/photos directly in your browser using PDF.js.</p>
+        
+        <input type="file" id="pdf-file-input" accept="application/pdf" style="display:none">
+        <button class="btn primary" id="btn-trigger-pdf-select">Select PDF Brochure File</button>
+
+        <div id="pdf-progress-text" style="margin-top:.6rem;font-size:.82rem;color:var(--gold);font-weight:700"></div>
+
+        <!-- Extracted PDF Images Selection Grid -->
+        <div id="pdf-extracted-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:.6rem;margin-top:1rem;max-height:300px;overflow-y:auto"></div>
+
+        <div id="pdf-batch-actions" style="display:none;margin-top:1rem;gap:.5rem">
+          <button class="btn primary" id="btn-import-pdf-products">✅ Batch Add Selected Photos to Catalog</button>
+          <button class="btn" id="btn-import-pdf-gallery">🖼️ Add Selected Photos to Customer Gallery</button>
+        </div>
+      </div>
+
+      <!-- JSON / CSV Import -->
+      <div style="background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:1rem">
+        <h5 style="margin:0 0 .4rem">Import Inventory Backup</h5>
+        <input type="file" id="json-file-input" accept=".json,.csv" style="display:none">
+        <button class="btn" id="btn-trigger-json-select">Select JSON / CSV Backup File</button>
+      </div>
+    </div>
+
+    <!-- TAB 3: GALLERY MANAGER -->
+    <div class="admin-tab-content" id="tab-gallery">
+      <h4 style="font-family:var(--font-serif);margin:0 0 .8rem">Customer Installation Gallery Manager</h4>
+      <div style="display:flex;gap:.5rem;margin-bottom:1rem">
+        <input class="input" id="new-gal-url" placeholder="Image URL or upload photo">
+        <button class="btn" id="btn-upload-gal-photo">Upload Photo</button>
+        <button class="btn primary" id="btn-add-gal-photo">+ Add to Gallery</button>
+      </div>
+
+      <div style="max-height:45vh;overflow-y:auto">
+        ${state.gallery.map((img, i) => `
+          <div style="display:flex;align-items:center;gap:.6rem;padding:.4rem 0;border-bottom:1px solid var(--line)">
+            <img src="${img}" width="50" height="40" style="object-fit:cover;border-radius:4px">
+            <span style="flex:1;font-size:.75rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${img}</span>
+            <button class="btn small" onclick="window.moveGallery(${i}, -1)">↑</button>
+            <button class="btn small" onclick="window.moveGallery(${i}, 1)">↓</button>
+            <button class="btn small danger" onclick="window.deleteGallery(${i})">✕</button>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <!-- TAB 4: SETTINGS -->
+    <div class="admin-tab-content" id="tab-settings">
+      <h4 style="font-family:var(--font-serif);margin:0 0 .8rem">Store & Contact Settings</h4>
+      <div class="form-grid">
+        <label>Shop Name <input class="input" id="set-shop" value="${state.settings.shopName || ''}"></label>
+        <label>WhatsApp Number <input class="input" id="set-wa" value="${state.settings.whatsapp || ''}"></label>
+        <label>Phone Number <input class="input" id="set-phone" value="${state.settings.phone || ''}"></label>
+        <label>UPI ID <input class="input" id="set-upi" value="${state.settings.upiId || ''}"></label>
+        <label class="full">Shop Address <input class="input" id="set-address" value="${state.settings.address || ''}"></label>
+        <label class="full">Hero Headline <input class="input" id="set-hero-title" value="${state.settings.heroTitle || ''}"></label>
+        <label class="full">Hero Sub-headline <input class="input" id="set-hero-sub" value="${state.settings.heroSub || ''}"></label>
+      </div>
+      <button class="btn primary" id="btn-save-settings" style="margin-top:1rem">💾 Save Store Settings</button>
+    </div>
+
+    <!-- TAB 5: SECURITY & 2FA -->
+    <div class="admin-tab-content" id="tab-security">
+      <h4 style="font-family:var(--font-serif);margin:0 0 .8rem">Two-Factor Authenticator (2FA / TOTP)</h4>
+      <div id="totp-status-container">Checking 2FA status...</div>
+    </div>
+  `;
+
+  // Attach Tab Switchers
+  document.querySelectorAll('.admin-tabs button').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      document.querySelectorAll('.admin-tabs button').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.admin-tab-content').forEach(c => c.classList.remove('active'));
+      e.target.classList.add('active');
+      const tabId = `tab-${e.target.dataset.adminTab}`;
+      document.getElementById(tabId)?.classList.add('active');
+    });
+  });
+
+  // Logout
+  document.getElementById('admin-logout-btn')?.addEventListener('click', () => {
+    state.authToken = '';
+    localStorage.removeItem('mandirwale_token');
+    window.showToast('Logged out');
+    renderAdminLogin();
+  });
+
+  // Save All State
+  document.getElementById('btn-save-all-state')?.addEventListener('click', async () => {
+    try {
+      await saveState({
+        products: state.products,
+        gallery: state.gallery,
+        settings: state.settings
+      });
+      await saveLocalStore({
+        products: state.products,
+        gallery: state.gallery,
+        settings: state.settings
+      });
+      window.showToast('All catalogue data saved to Cloudflare!');
+    } catch (e) {
+      window.showToast(`Saved locally! (${e.message})`);
+    }
+  });
+
+  // Add Product Form Toggle
+  document.getElementById('btn-add-new-product')?.addEventListener('click', () => {
+    const f = document.getElementById('add-product-form-container');
+    if (f) f.style.display = 'block';
+  });
+  document.getElementById('btn-cancel-new-product')?.addEventListener('click', () => {
+    const f = document.getElementById('add-product-form-container');
+    if (f) f.style.display = 'none';
+  });
+
+  // Upload Photo
+  document.getElementById('btn-upload-new-img')?.addEventListener('click', async () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = async () => {
+      if (input.files?.[0]) {
+        try {
+          const res = await uploadImageFile(input.files[0]);
+          document.getElementById('new-p-image').value = res.url;
+          window.showToast('Photo uploaded successfully!');
+        } catch (e) {
+          const webp = await compressImageToWebP(input.files[0]);
+          document.getElementById('new-p-image').value = webp;
+          window.showToast('Photo saved locally (WebP compressed)');
+        }
+      }
+    };
+    input.click();
+  });
+
+  // Vision AI Scan
+  document.getElementById('btn-ai-vision-new')?.addEventListener('click', async () => {
+    const imgUrl = document.getElementById('new-p-image')?.value;
+    if (!imgUrl) {
+      window.showToast('Please upload or enter an image URL first!');
+      return;
+    }
+    const btn = document.getElementById('btn-ai-vision-new');
+    btn.disabled = true;
+    btn.textContent = 'Scanning with Vision AI...';
+
+    try {
+      const aiData = await describeImageWithAI(imgUrl);
+      if (aiData.name) document.getElementById('new-p-name').value = aiData.name;
+      if (aiData.category) document.getElementById('new-p-category').value = aiData.category;
+      if (aiData.material) document.getElementById('new-p-material').value = aiData.material;
+      if (aiData.size) document.getElementById('new-p-size').value = aiData.size;
+      if (aiData.price) document.getElementById('new-p-price').value = aiData.price;
+      if (aiData.desc) document.getElementById('new-p-desc').value = aiData.desc;
+      window.showToast('AI auto-filled product details!');
+    } catch (e) {
+      window.showToast(`Vision AI error: ${e.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✨ Vision AI Scan';
+    }
+  });
+
+  // Save New Product
+  document.getElementById('btn-save-new-product')?.addEventListener('click', () => {
+    const name = document.getElementById('new-p-name')?.value;
+    if (!name) {
+      window.showToast('Product title is required');
+      return;
+    }
+
+    const newProd = {
+      id: `p_${Date.now()}`,
+      name,
+      category: document.getElementById('new-p-category')?.value || 'Marble Temple',
+      material: document.getElementById('new-p-material')?.value || 'Makrana Marble',
+      size: document.getElementById('new-p-size')?.value || 'Custom',
+      price: parseInt(document.getElementById('new-p-price')?.value, 10) || 0,
+      image: document.getElementById('new-p-image')?.value || 'https://images.unsplash.com/photo-1609766857041-ed402ea8069a?q=80&w=800&auto=format&fit=crop',
+      description: document.getElementById('new-p-desc')?.value || '',
+      featured: false,
+      sold: false
+    };
+
+    state.products.unshift(newProd);
+    saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
+    renderAdminDashboard();
+    window.renderCatalog();
+    window.showToast(`Added "${name}" to catalog!`);
+  });
+
+  // PDF Importer Triggers
+  document.getElementById('btn-trigger-pdf-select')?.addEventListener('click', () => {
+    document.getElementById('pdf-file-input')?.click();
+  });
+
+  document.getElementById('pdf-file-input')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const progEl = document.getElementById('pdf-progress-text');
+    if (progEl) progEl.textContent = 'Loading PDF.js engine...';
+
+    try {
+      pendingPdfImages = await extractImagesFromPDF(file, (curr, total) => {
+        if (progEl) progEl.textContent = `Extracting page ${curr} of ${total}...`;
+      });
+
+      if (progEl) progEl.textContent = `Extracted ${pendingPdfImages.length} pages/images from PDF brochure!`;
+      renderExtractedPdfGrid();
+    } catch (err) {
+      if (progEl) progEl.textContent = `PDF extraction error: ${err.message}`;
+    }
+  });
+
+  // Export Buttons
+  document.getElementById('btn-export-json')?.addEventListener('click', () => {
+    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify({ products: state.products, settings: state.settings, gallery: state.gallery }, null, 2));
+    downloadFile(dataStr, 'mandirwale_catalog_backup.json');
+  });
+
+  document.getElementById('btn-export-csv')?.addEventListener('click', () => {
+    const csvRows = [
+      ['ID', 'Name', 'Category', 'Material', 'Size', 'Price', 'Featured', 'Sold', 'Image', 'Description'],
+      ...state.products.map(p => [p.id, p.name, p.category, p.material, p.size, p.price, p.featured, p.sold, p.image, p.description])
+    ];
+    const csvContent = "data:text/csv;charset=utf-8," + csvRows.map(e => e.map(val => `"${String(val || '').replace(/"/g, '""')}"`).join(",")).join("\n");
+    downloadFile(csvContent, 'mandirwale_products.csv');
+  });
+
+  initTotpSection();
+}
+
+function renderExtractedPdfGrid() {
+  const grid = document.getElementById('pdf-extracted-grid');
+  const actions = document.getElementById('pdf-batch-actions');
+  if (!grid || !actions) return;
+
+  grid.innerHTML = pendingPdfImages.map((img, i) => `
+    <div style="position:relative;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#fff">
+      <img src="${img.dataUrl}" style="width:100%;height:90px;object-fit:cover">
+      <div style="padding:.3rem;font-size:.65rem;text-align:center">Page ${img.pageNum}</div>
+    </div>
+  `).join('');
+
+  actions.style.display = pendingPdfImages.length > 0 ? 'flex' : 'none';
+
+  document.getElementById('btn-import-pdf-products')?.addEventListener('click', () => {
+    pendingPdfImages.forEach((img, i) => {
+      state.products.unshift({
+        id: `p_pdf_${Date.now()}_${i}`,
+        name: `Mandir Item (PDF Page ${img.pageNum})`,
+        category: 'Marble Temple',
+        material: 'Makrana Marble',
+        size: 'Custom',
+        price: 0,
+        image: img.dataUrl,
+        description: 'Extracted from catalog PDF brochure.',
+        featured: false,
+        sold: false
+      });
+    });
+    window.showToast(`Imported ${pendingPdfImages.length} images from PDF into catalog!`);
+    window.renderCatalog();
+  });
+}
+
+function downloadFile(dataUri, filename) {
+  const a = document.createElement('a');
+  a.href = dataUri;
+  a.download = filename;
+  a.click();
+}
+
+async function initTotpSection() {
+  const container = document.getElementById('totp-status-container');
+  if (!container) return;
+
+  const status = await getTotpStatus();
+  if (status.totpEnabled) {
+    container.innerHTML = `
+      <div style="background:rgba(37,211,102,.1);border:1px solid #25d366;padding:1rem;border-radius:6px">
+        <strong>✅ 2FA TOTP Authenticator is ENABLED</strong>
+        <p style="font-size:.82rem;margin:.3rem 0 .8rem">Your admin dashboard is secured with Google Authenticator.</p>
+        <button class="btn danger small" id="btn-disable-2fa">Disable 2FA</button>
+      </div>
+    `;
+    document.getElementById('btn-disable-2fa')?.addEventListener('click', async () => {
+      await disableTotp();
+      window.showToast('2FA disabled');
+      initTotpSection();
+    });
+  } else {
+    container.innerHTML = `
+      <div style="background:var(--paper);border:1px solid var(--line);padding:1rem;border-radius:6px">
+        <strong>⚠️ 2FA Authenticator is currently DISABLED</strong>
+        <p style="font-size:.82rem;margin:.3rem 0 .8rem">Secure your admin panel using Google Authenticator or Authy.</p>
+        <button class="btn primary small" id="btn-enable-2fa">Setup 2FA Authenticator</button>
+        <div id="totp-setup-area" style="margin-top:1rem;display:none"></div>
+      </div>
+    `;
+    document.getElementById('btn-enable-2fa')?.addEventListener('click', async () => {
+      const setup = await setupTotp();
+      const area = document.getElementById('totp-setup-area');
+      if (!area) return;
+
+      area.style.display = 'block';
+      area.innerHTML = `
+        <div style="font-size:.8rem">
+          <p>Scan QR in Authenticator app or enter Secret Key: <code>${setup.secret}</code></p>
+          <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(setup.uri)}" style="border:1px solid var(--line);border-radius:6px;padding:.4rem">
+          <div style="display:flex;gap:.5rem;margin-top:.6rem">
+            <input class="input" id="confirm-totp-code" placeholder="Enter 6-digit code">
+            <button class="btn primary small" id="btn-confirm-2fa">Verify & Activate</button>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('btn-confirm-2fa')?.addEventListener('click', async () => {
+        const code = document.getElementById('confirm-totp-code')?.value;
+        try {
+          await confirmTotp(setup.secret, code);
+          window.showToast('2FA Authenticator activated!');
+          initTotpSection();
+        } catch (e) {
+          window.showToast(`2FA Activation Error: ${e.message}`);
+        }
+      });
+    });
+  }
+}
+
+// Global helper functions attached to window for inline onclicks
+window.toggleFeatured = (id) => {
+  const p = state.products.find(item => item.id === id);
+  if (p) {
+    p.featured = !p.featured;
+    renderAdminDashboard();
+    window.renderCatalog();
+  }
+};
+
+window.toggleSold = (id) => {
+  const p = state.products.find(item => item.id === id);
+  if (p) {
+    p.sold = !p.sold;
+    renderAdminDashboard();
+    window.renderCatalog();
+  }
+};
+
+window.duplicateProduct = (id) => {
+  const p = state.products.find(item => item.id === id);
+  if (p) {
+    state.products.unshift({
+      ...p,
+      id: `p_dup_${Date.now()}`,
+      name: `${p.name} (Copy)`
+    });
+    renderAdminDashboard();
+    window.renderCatalog();
+  }
+};
+
+window.deleteProduct = (id) => {
+  state.products = state.products.filter(item => item.id !== id);
+  renderAdminDashboard();
+  window.renderCatalog();
+};

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jainson Marble — Handcrafted Marble Temples & Divine Murtis</title>
+  <meta name="description" content="Premium marble temples, mandirs and divine murtis hand-crafted by master artisans in Delhi. Custom Ganesh, Shiv Ji, marble mandirs for homes, offices and ashrams.">
+  <meta name="keywords" content="marble mandir, marble temple, marble murti, Ganesh idol, marble Ganesh, custom mandir, Jainson Marble, Delhi marble temple">
+  
+  <!-- OpenGraph & Social Meta -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Jainson Marble – Handcrafted Marble Temples & Murtis">
+  <meta property="og:description" content="Premium marble temples and divine idols crafted by master artisans. Pan-India delivery.">
+  <meta property="og:url" content="https://mandirwale.pages.dev">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Jainson Marble – Marble Temples & Murtis">
+
+  <!-- Schema.org Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "LocalBusiness",
+    "name": "Jainson Marble",
+    "description": "Premium marble temples, mandirs and murtis crafted by master artisans",
+    "url": "https://mandirwale.pages.dev",
+    "telephone": "+918010631117",
+    "address": {
+      "@type": "PostalAddress",
+      "streetAddress": "B76, Mangolpur Kalan Marble Market",
+      "addressLocality": "Delhi",
+      "postalCode": "110083",
+      "addressCountry": "IN"
+    },
+    "priceRange": "₹₹₹",
+    "openingHours": "Mo-Sa 09:00-19:00"
+  }
+  </script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  
+  <!-- CSS Design System -->
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+
+  <!-- Ambient Diya Canvas -->
+  <canvas id="diya-canvas" style="position:absolute;inset:0;pointer-events:none;z-index:1"></canvas>
+
+  <!-- Sticky Top Navigation Bar -->
+  <header class="topbar">
+    <nav class="nav">
+      <div class="brand" id="brand-link">
+        <div class="mark">🛕</div>
+        <div>
+          <div class="brand-title">JAINSON MARBLE</div>
+          <div class="brand-sub">Delhi Artisan Temple Studio</div>
+        </div>
+      </div>
+
+      <div class="nav-actions">
+        <button class="btn" id="nav-cart-btn">
+          🛒 Cart <span class="cart-badge" style="background:var(--gold);color:#000;border-radius:99px;padding:.1rem .4rem;font-size:.65rem;display:none">0</span>
+        </button>
+        <button class="btn dark" id="nav-admin-btn">🔑 Admin Panel</button>
+      </div>
+    </nav>
+  </header>
+
+  <!-- Main Application Body -->
+  <main>
+    <!-- Hero Section Container -->
+    <section id="hero-container"></section>
+
+    <!-- Product Catalog Section Container -->
+    <section class="section" id="products-section"></section>
+
+    <!-- Customer Installation Gallery Container -->
+    <section class="gallery-section" id="gallery-section"></section>
+  </main>
+
+  <!-- AI Customer Chatbot Container -->
+  <div id="chatbot-container"></div>
+
+  <!-- Mobile Sticky WhatsApp Bar -->
+  <div class="wa-sticky" id="wa-sticky" onclick="window.open('https://wa.me/918010631117?text=Namaste!%20I%20want%20to%20enquire%20about%20a%20custom%20marble%20mandir.')">
+    💬 Chat with Master Carver on WhatsApp
+  </div>
+
+  <!-- Mobile Bottom Navigation Bar -->
+  <nav class="mobile-nav" id="mobile-nav">
+    <button class="mobile-nav-btn active" data-route="home">
+      <span class="mn-icon">🛕</span>
+      <span>Home</span>
+    </button>
+    <button class="mobile-nav-btn" data-route="mandirs">
+      <span class="mn-icon">🕌</span>
+      <span>Mandirs</span>
+    </button>
+    <button class="mobile-nav-btn" data-route="idols">
+      <span class="mn-icon">🕉️</span>
+      <span>Murtis</span>
+    </button>
+    <button class="mobile-nav-btn wa-btn" onclick="window.open('https://wa.me/918010631117')">
+      <span class="mn-icon">💬</span>
+      <span>WhatsApp</span>
+    </button>
+    <button class="mobile-nav-btn" onclick="window.openCartModal()">
+      <span class="mn-icon">🛒</span>
+      <span>Cart (<span class="cart-badge">0</span>)</span>
+    </button>
+  </nav>
+
+  <!-- Product Detail Drawer Modal -->
+  <div class="modal" id="product-detail-modal">
+    <div class="dialog">
+      <div class="dialog-head">
+        <div class="dialog-title">Product Details</div>
+        <button class="btn small danger" id="detail-modal-close">✕</button>
+      </div>
+      <div class="dialog-body" id="product-detail-body"></div>
+    </div>
+  </div>
+
+  <!-- Cart & Checkout Modal -->
+  <div class="modal" id="cart-modal">
+    <div class="dialog">
+      <div class="dialog-head">
+        <div class="dialog-title">Shopping Cart & Checkout</div>
+        <button class="btn small danger" id="cart-modal-close">✕</button>
+      </div>
+      <div class="dialog-body" id="cart-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Admin Dashboard & PDF Import Suite Modal -->
+  <div class="modal" id="admin-modal">
+    <div class="dialog" style="width:min(94vw, 900px)">
+      <div class="dialog-head">
+        <div class="dialog-title">Jainson Marble Admin Control Panel</div>
+        <button class="btn small danger" id="admin-modal-close">✕</button>
+      </div>
+      <div class="dialog-body" id="admin-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Lightbox Pinch-Zoom Overlay -->
+  <div class="zoom-overlay" id="zoom-overlay">
+    <button class="zoom-close-btn" id="zoom-close">✕</button>
+    <div class="zoom-container" id="zoom-container">
+      <img class="zoom-img" id="zoom-img" src="" alt="Zoom View">
+    </div>
+    <div class="zoom-hint">Scroll / Pinch to Zoom &nbsp;·&nbsp; Drag to Pan &nbsp;·&nbsp; Double-Tap to Reset</div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div class="toast" id="toast"></div>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="footer-inner">
+      <div>
+        <h3>Jainson Marble</h3>
+        <p>Premium Marble Temples, Mandirs, and Divine Murtis hand-carved in Delhi.</p>
+        <p style="font-size:.78rem;opacity:.6;margin-top:.4rem">© 2026 Jainson Marble. All rights reserved.</p>
+      </div>
+      <div>
+        <h4>Showroom & Workshop</h4>
+        <p>B76, Mangolpur Kalan Marble Market, Delhi - 110083</p>
+        <p>Opening Hours: Mon - Sat (9:00 AM - 7:00 PM)</p>
+      </div>
+      <div>
+        <h4>Contact & Custom Orders</h4>
+        <p>WhatsApp: +91 8010631117</p>
+        <p>Phone: +91 8010631117</p>
+        <p>UPI Payment: 8010631117@upi</p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Application JS Bootstrap -->
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
