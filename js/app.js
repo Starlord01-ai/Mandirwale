@@ -1,7 +1,7 @@
 // js/app.js — Robust Application Bootstrap & Controller
 
 import { state, DEFAULT_STATE, loadLocalStore, saveLocalStore } from './state.js';
-import { fetchState } from './api.js';
+import { fetchState, saveState } from './api.js';
 import { renderHero } from './components/hero.js';
 import { renderCatalog } from './components/catalog.js';
 import { renderGallery, initLightbox } from './components/gallery.js';
@@ -43,8 +43,13 @@ window.resetToFreshDefaults = async () => {
       gallery: state.gallery,
       settings: state.settings
     });
+    await saveState({
+      products: state.products,
+      gallery: state.gallery,
+      settings: state.settings
+    });
   } catch (e) {
-    console.warn('Could not save reset to IndexedDB:', e);
+    console.warn('Could not save reset to storage:', e);
   }
   renderHero();
   renderCatalog();
@@ -65,14 +70,25 @@ async function initApp() {
     const serverState = await fetchState().catch(() => null);
     const localState = await loadLocalStore().catch(() => null);
 
-    if (serverState && Array.isArray(serverState.products) && serverState.products.length > 0) {
-      state.products = serverState.products;
-      state.gallery = Array.isArray(serverState.gallery) ? serverState.gallery : DEFAULT_STATE.gallery;
-      state.settings = serverState.settings || DEFAULT_STATE.settings;
-    } else if (localState && Array.isArray(localState.products) && localState.products.length > 0) {
-      state.products = localState.products;
-      state.gallery = Array.isArray(localState.gallery) ? localState.gallery : DEFAULT_STATE.gallery;
-      state.settings = localState.settings || DEFAULT_STATE.settings;
+    const serverProducts = (serverState && Array.isArray(serverState.products)) ? serverState.products : [];
+    const localProducts = (localState && Array.isArray(localState.products)) ? localState.products : [];
+
+    // Prioritize the dataset with more items (e.g. after a batch PDF import)
+    if (localProducts.length > serverProducts.length) {
+      state.products = localProducts;
+      state.gallery = (localState && Array.isArray(localState.gallery)) ? localState.gallery : DEFAULT_STATE.gallery;
+      state.settings = (localState && localState.settings) ? localState.settings : DEFAULT_STATE.settings;
+
+      // Auto-sync local state up to Cloudflare backend
+      saveState({
+        products: state.products,
+        gallery: state.gallery,
+        settings: state.settings
+      }).catch(err => console.warn('Background Cloudflare auto-sync:', err));
+    } else if (serverProducts.length > 0) {
+      state.products = serverProducts;
+      state.gallery = (serverState && Array.isArray(serverState.gallery)) ? serverState.gallery : DEFAULT_STATE.gallery;
+      state.settings = (serverState && serverState.settings) ? serverState.settings : DEFAULT_STATE.settings;
     } else {
       state.products = [...DEFAULT_STATE.products];
       state.gallery = [...DEFAULT_STATE.gallery];

@@ -10,6 +10,17 @@ import { extractImagesFromPDF } from '../pdf-importer.js';
 
 let pendingPdfImages = [];
 
+// Helper function to auto-persist state to both IndexedDB and Cloudflare R2/KV
+async function autoSaveState() {
+  await saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
+  try {
+    await saveState({ products: state.products, gallery: state.gallery, settings: state.settings });
+    window.showToast('Saved to Cloudflare R2/KV storage!');
+  } catch (e) {
+    window.showToast(`Saved locally (${e.message})`);
+  }
+}
+
 export function openAdminModal() {
   const modal = document.getElementById('admin-modal');
   if (!modal) return;
@@ -130,7 +141,7 @@ async function renderAdminDashboard() {
         </div>
         <div style="display:flex;gap:.5rem">
           <button class="btn danger" id="btn-bulk-delete" style="display:none">🗑 Delete Selected</button>
-          <button class="btn primary" id="btn-save-all-state">💾 Save All Changes</button>
+          <button class="btn primary" id="btn-save-all-state">💾 Save All Changes to Cloudflare</button>
         </div>
       </div>
 
@@ -172,7 +183,7 @@ async function renderAdminDashboard() {
         </div>
       </div>
 
-      <!-- Products List Table with Explicit EDIT Button -->
+      <!-- Products List Table -->
       <div style="max-height:55vh;overflow-y:auto">
         <table style="width:100%;border-collapse:collapse;font-size:.82rem">
           <thead>
@@ -257,7 +268,6 @@ async function renderAdminDashboard() {
         <div style="display:flex;gap:.5rem;flex-wrap:wrap">
           <button class="btn primary" id="btn-export-json">⬇ Export JSON Backup</button>
           <button class="btn" id="btn-export-csv">⬇ Export CSV Table</button>
-          <button class="btn" id="btn-export-pdf-cat">⬇ Export PDF Catalog Sheet</button>
         </div>
       </div>
 
@@ -275,7 +285,7 @@ async function renderAdminDashboard() {
         <div id="pdf-extracted-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:.6rem;margin-top:1rem;max-height:280px;overflow-y:auto"></div>
 
         <div id="pdf-batch-actions" style="display:none;margin-top:1rem;gap:.5rem">
-          <button class="btn primary" id="btn-import-pdf-products">✅ Batch Add Selected Photos to Catalog</button>
+          <button class="btn primary" id="btn-import-pdf-products">✅ Batch Add Selected Photos to Catalog & Save to Cloudflare</button>
           <button class="btn" id="btn-import-pdf-gallery">🖼️ Add Selected Photos to Customer Gallery</button>
         </div>
       </div>
@@ -354,14 +364,6 @@ async function renderAdminDashboard() {
       out.innerHTML = `
         <strong style="font-size:.9rem">❌ CONNECTION DIAGNOSTIC RESULT: NO CLOUDFLARE STORAGE BOUND!</strong><br>
         <p style="margin:.4rem 0">${res.message}</p>
-        <strong>How to fix this in Cloudflare Dashboard (30 Seconds):</strong>
-        <ol style="margin:.4rem 0;padding-left:1.2rem">
-          <li>Open your Cloudflare Dashboard → Workers & Pages → Your Project (<code>mandirwale</code>).</li>
-          <li>Click <strong>Settings</strong> → <strong>Functions</strong>.</li>
-          <li>Scroll down to <strong>KV Namespace Bindings</strong> and click <strong>Add binding</strong>.</li>
-          <li>Set Variable name to <strong><code>STATE_KV</code></strong> and select your KV namespace (or under R2 Bucket Bindings, set Variable name to <strong><code>BUCKET</code></strong> and select your R2 bucket).</li>
-          <li>Click <strong>Save</strong>, then go to <strong>Deployments</strong> and click <strong>Retry deployment</strong> (or create new deployment).</li>
-        </ol>
       `;
     }
   });
@@ -387,21 +389,7 @@ async function renderAdminDashboard() {
 
   // Save All State
   document.getElementById('btn-save-all-state')?.addEventListener('click', async () => {
-    try {
-      await saveState({
-        products: state.products,
-        gallery: state.gallery,
-        settings: state.settings
-      });
-      await saveLocalStore({
-        products: state.products,
-        gallery: state.gallery,
-        settings: state.settings
-      });
-      window.showToast('All catalogue data saved to Cloudflare!');
-    } catch (e) {
-      window.showToast(`Saved locally! (${e.message})`);
-    }
+    await autoSaveState();
   });
 
   // Save Store Settings
@@ -414,13 +402,7 @@ async function renderAdminDashboard() {
     state.settings.heroTitle = document.getElementById('set-hero-title')?.value || '';
     state.settings.heroSub = document.getElementById('set-hero-sub')?.value || '';
 
-    saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
-    try {
-      await saveState({ products: state.products, gallery: state.gallery, settings: state.settings });
-      window.showToast('Store settings saved!');
-    } catch (e) {
-      window.showToast('Store settings saved locally!');
-    }
+    await autoSaveState();
   });
 
   // Add Product Form Toggle
@@ -455,7 +437,7 @@ async function renderAdminDashboard() {
   });
 
   // Save New Product
-  document.getElementById('btn-save-new-product')?.addEventListener('click', () => {
+  document.getElementById('btn-save-new-product')?.addEventListener('click', async () => {
     const name = document.getElementById('new-p-name')?.value;
     if (!name) {
       window.showToast('Product title is required');
@@ -476,10 +458,9 @@ async function renderAdminDashboard() {
     };
 
     state.products.unshift(newProd);
-    saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
+    await autoSaveState();
     renderAdminDashboard();
     window.renderCatalog();
-    window.showToast(`Added "${name}" to catalog!`);
   });
 
   // PDF Importer Triggers
@@ -506,21 +487,6 @@ async function renderAdminDashboard() {
     }
   });
 
-  // Export Buttons
-  document.getElementById('btn-export-json')?.addEventListener('click', () => {
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify({ products: state.products, settings: state.settings, gallery: state.gallery }, null, 2));
-    downloadFile(dataStr, 'mandirwale_catalog_backup.json');
-  });
-
-  document.getElementById('btn-export-csv')?.addEventListener('click', () => {
-    const csvRows = [
-      ['ID', 'Name', 'Category', 'Material', 'Size', 'Price', 'Featured', 'Sold', 'Image', 'Description'],
-      ...state.products.map(p => [p.id, p.name, p.category, p.material, p.size, p.price, p.featured, p.sold, p.image, p.description])
-    ];
-    const csvContent = "data:text/csv;charset=utf-8," + csvRows.map(e => e.map(val => `"${String(val || '').replace(/"/g, '""')}"`).join(",")).join("\n");
-    downloadFile(csvContent, 'mandirwale_products.csv');
-  });
-
   initTotpSection();
 }
 
@@ -538,7 +504,7 @@ function renderExtractedPdfGrid() {
 
   actions.style.display = pendingPdfImages.length > 0 ? 'flex' : 'none';
 
-  document.getElementById('btn-import-pdf-products')?.addEventListener('click', () => {
+  document.getElementById('btn-import-pdf-products')?.addEventListener('click', async () => {
     pendingPdfImages.forEach((img, i) => {
       state.products.unshift({
         id: `p_pdf_${Date.now()}_${i}`,
@@ -553,74 +519,11 @@ function renderExtractedPdfGrid() {
         sold: false
       });
     });
-    window.showToast(`Imported ${pendingPdfImages.length} images from PDF into catalog!`);
+
+    window.showToast(`Saving ${pendingPdfImages.length} items to Cloudflare storage...`);
+    await autoSaveState();
     window.renderCatalog();
   });
-}
-
-function downloadFile(dataUri, filename) {
-  const a = document.createElement('a');
-  a.href = dataUri;
-  a.download = filename;
-  a.click();
-}
-
-async function initTotpSection() {
-  const container = document.getElementById('totp-status-container');
-  if (!container) return;
-
-  const status = await getTotpStatus();
-  if (status.totpEnabled) {
-    container.innerHTML = `
-      <div style="background:rgba(37,211,102,.1);border:1px solid #25d366;padding:1rem;border-radius:6px">
-        <strong>✅ 2FA TOTP Authenticator is ENABLED</strong>
-        <p style="font-size:.82rem;margin:.3rem 0 .8rem">Your admin dashboard is secured with Google Authenticator.</p>
-        <button class="btn danger small" id="btn-disable-2fa">Disable 2FA</button>
-      </div>
-    `;
-    document.getElementById('btn-disable-2fa')?.addEventListener('click', async () => {
-      await disableTotp();
-      window.showToast('2FA disabled');
-      initTotpSection();
-    });
-  } else {
-    container.innerHTML = `
-      <div style="background:var(--paper);border:1px solid var(--line);padding:1rem;border-radius:6px">
-        <strong>⚠️ 2FA Authenticator is currently DISABLED</strong>
-        <p style="font-size:.82rem;margin:.3rem 0 .8rem">Secure your admin panel using Google Authenticator or Authy.</p>
-        <button class="btn primary small" id="btn-enable-2fa">Setup 2FA Authenticator</button>
-        <div id="totp-setup-area" style="margin-top:1rem;display:none"></div>
-      </div>
-    `;
-    document.getElementById('btn-enable-2fa')?.addEventListener('click', async () => {
-      const setup = await setupTotp();
-      const area = document.getElementById('totp-setup-area');
-      if (!area) return;
-
-      area.style.display = 'block';
-      area.innerHTML = `
-        <div style="font-size:.8rem">
-          <p>Scan QR in Authenticator app or enter Secret Key: <code>${setup.secret}</code></p>
-          <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(setup.uri)}" style="border:1px solid var(--line);border-radius:6px;padding:.4rem">
-          <div style="display:flex;gap:.5rem;margin-top:.6rem">
-            <input class="input" id="confirm-totp-code" placeholder="Enter 6-digit code">
-            <button class="btn primary small" id="btn-confirm-2fa">Verify & Activate</button>
-          </div>
-        </div>
-      `;
-
-      document.getElementById('btn-confirm-2fa')?.addEventListener('click', async () => {
-        const code = document.getElementById('confirm-totp-code')?.value;
-        try {
-          await confirmTotp(setup.secret, code);
-          window.showToast('2FA Authenticator activated!');
-          initTotpSection();
-        } catch (e) {
-          window.showToast(`2FA Activation Error: ${e.message}`);
-        }
-      });
-    });
-  }
 }
 
 // Global helper functions attached to window for inline onclicks
@@ -631,7 +534,7 @@ window.toggleEditRow = (id) => {
   }
 };
 
-window.saveProductEdit = (id) => {
+window.saveProductEdit = async (id) => {
   const p = state.products.find(item => item.id === id);
   if (!p) return;
 
@@ -643,10 +546,9 @@ window.saveProductEdit = (id) => {
   p.image = document.getElementById(`edit-img-${id}`)?.value || p.image;
   p.description = document.getElementById(`edit-desc-${id}`)?.value || p.description;
 
-  saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
+  await autoSaveState();
   renderAdminDashboard();
   window.renderCatalog();
-  window.showToast(`Saved changes for "${p.name}"!`);
 };
 
 window.uploadEditImg = (id) => {
@@ -690,25 +592,27 @@ window.aiScanEditImg = async (id) => {
   }
 };
 
-window.toggleFeatured = (id) => {
+window.toggleFeatured = async (id) => {
   const p = state.products.find(item => item.id === id);
   if (p) {
     p.featured = !p.featured;
+    await autoSaveState();
     renderAdminDashboard();
     window.renderCatalog();
   }
 };
 
-window.toggleSold = (id) => {
+window.toggleSold = async (id) => {
   const p = state.products.find(item => item.id === id);
   if (p) {
     p.sold = !p.sold;
+    await autoSaveState();
     renderAdminDashboard();
     window.renderCatalog();
   }
 };
 
-window.duplicateProduct = (id) => {
+window.duplicateProduct = async (id) => {
   const p = state.products.find(item => item.id === id);
   if (p) {
     state.products.unshift({
@@ -716,29 +620,31 @@ window.duplicateProduct = (id) => {
       id: `p_dup_${Date.now()}`,
       name: `${p.name} (Copy)`
     });
+    await autoSaveState();
     renderAdminDashboard();
     window.renderCatalog();
   }
 };
 
-window.deleteProduct = (id) => {
+window.deleteProduct = async (id) => {
   state.products = state.products.filter(item => item.id !== id);
+  await autoSaveState();
   renderAdminDashboard();
   window.renderCatalog();
 };
 
-window.moveGallery = (index, delta) => {
+window.moveGallery = async (index, delta) => {
   const target = index + delta;
   if (target >= 0 && target < state.gallery.length) {
     const item = state.gallery.splice(index, 1)[0];
     state.gallery.splice(target, 0, item);
-    saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
+    await autoSaveState();
     renderAdminDashboard();
   }
 };
 
-window.deleteGallery = (index) => {
+window.deleteGallery = async (index) => {
   state.gallery.splice(index, 1);
-  saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
+  await autoSaveState();
   renderAdminDashboard();
 };
