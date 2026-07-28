@@ -2,7 +2,7 @@
 
 import { state, saveLocalStore, compressImageToWebP } from '../state.js';
 import {
-  adminLogin, saveState, uploadImageFile, getDiagnostics,
+  adminLogin, saveState, uploadImageFile, getDiagnostics, testCloudflareSync,
   describeImageWithAI, generateAIDescription, setupTotp,
   confirmTotp, disableTotp, getTotpStatus
 } from '../api.js';
@@ -95,16 +95,22 @@ async function renderAdminDashboard() {
   const diag = await getDiagnostics();
 
   body.innerHTML = `
-    <!-- Diagnostics Banner -->
+    <!-- Diagnostics Banner & Live Test Tool -->
     <div style="background:var(--ink);color:var(--paper);padding:.8rem 1rem;border-radius:6px;margin-bottom:1rem;font-size:.8rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;flex-shrink:0">
       <div>
-        <strong>Storage Engine:</strong> <span style="color:var(--gold2)">${diag?.activeStorageEngine || 'Local Browser IndexedDB Fallback'}</span> &nbsp;|&nbsp;
+        <strong>Storage Engine:</strong> <span style="color:${diag?.r2Bound || diag?.kvBound ? 'var(--gold2)' : '#ff6b6b'}">${diag?.activeStorageEngine || 'Local Browser IndexedDB Fallback'}</span> &nbsp;|&nbsp;
         <strong>R2:</strong> ${diag?.r2Bound ? '✅ Bound' : '⚠️ Not Bound'} &nbsp;|&nbsp;
         <strong>KV:</strong> ${diag?.kvBound ? '✅ Bound' : '⚠️ Not Bound'} &nbsp;|&nbsp;
         <strong>Groq AI:</strong> ${diag?.groqConfigured ? '✅ Active' : '⚠️ Not Set'}
       </div>
-      <button class="btn small danger" id="admin-logout-btn">Logout</button>
+      <div style="display:flex;gap:.4rem">
+        <button class="btn small" style="background:#25d366;color:#fff;border-color:#25d366" id="btn-run-diag-test">🔌 Test Cloudflare Sync</button>
+        <button class="btn small danger" id="admin-logout-btn">Logout</button>
+      </div>
     </div>
+
+    <!-- Diagnostic Test Output Drawer -->
+    <div id="diag-test-output" style="display:none;background:#1a1005;color:#ffd97a;padding:1rem;border-radius:6px;margin-bottom:1rem;font-size:.82rem;line-height:1.5;border:1px solid var(--gold)"></div>
 
     <!-- Admin Tabs -->
     <div class="admin-tabs">
@@ -325,6 +331,40 @@ async function renderAdminDashboard() {
       <div id="totp-status-container">Checking 2FA status...</div>
     </div>
   `;
+
+  // Diagnostic Live Connection Tester Listener
+  document.getElementById('btn-run-diag-test')?.addEventListener('click', async () => {
+    const out = document.getElementById('diag-test-output');
+    if (!out) return;
+    out.style.display = 'block';
+    out.innerHTML = `🔌 Testing live connection to Cloudflare storage backend...`;
+
+    const res = await testCloudflareSync();
+    if (res.success) {
+      out.style.borderColor = '#25d366';
+      out.style.color = '#25d366';
+      out.innerHTML = `
+        <strong>${res.message}</strong><br>
+        Storage Engine: <code>${res.storageEngine}</code><br>
+        Your catalogue changes are now permanently saved on Cloudflare and synced across all browsers and devices!
+      `;
+    } else {
+      out.style.borderColor = '#ff6b6b';
+      out.style.color = '#ff6b6b';
+      out.innerHTML = `
+        <strong style="font-size:.9rem">❌ CONNECTION DIAGNOSTIC RESULT: NO CLOUDFLARE STORAGE BOUND!</strong><br>
+        <p style="margin:.4rem 0">${res.message}</p>
+        <strong>How to fix this in Cloudflare Dashboard (30 Seconds):</strong>
+        <ol style="margin:.4rem 0;padding-left:1.2rem">
+          <li>Open your Cloudflare Dashboard → Workers & Pages → Your Project (<code>mandirwale</code>).</li>
+          <li>Click <strong>Settings</strong> → <strong>Functions</strong>.</li>
+          <li>Scroll down to <strong>KV Namespace Bindings</strong> and click <strong>Add binding</strong>.</li>
+          <li>Set Variable name to <strong><code>STATE_KV</code></strong> and select your KV namespace (or under R2 Bucket Bindings, set Variable name to <strong><code>BUCKET</code></strong> and select your R2 bucket).</li>
+          <li>Click <strong>Save</strong>, then go to <strong>Deployments</strong> and click <strong>Retry deployment</strong> (or create new deployment).</li>
+        </ol>
+      `;
+    }
+  });
 
   // Attach Tab Switchers
   document.querySelectorAll('.admin-tabs button').forEach(btn => {

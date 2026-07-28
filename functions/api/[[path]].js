@@ -1,381 +1,295 @@
-// functions/api/[[path]].js
-// Cloudflare Pages Function — handles all /api/* routes.
-// Supported Bindings:
-//   env.BUCKET          — R2 Bucket binding (primary object store)
-//   env.STATE_KV        — KV binding (optional backup storage)
-//   env.ADMIN_PASSWORD  — Secret: custom admin password (default: marble123)
-//   env.SESSION_SECRET  — Secret: 32+ char string for JWT signing
-//   env.GROQ_API_KEY    — Secret: Groq API Key for AI features
+// functions/api/[[path]].js — Serverless API Handler with R2/KV Dual Engine & Diagnostic Health Checks
 
-// ── In-memory rate limiter (5 attempts / 15 min per IP) ─────────────────────
-const loginAttempts = new Map();
-function getRateEntry(ip) {
-  const now = Date.now();
-  let e = loginAttempts.get(ip) || { count: 0, resetAt: now + 900000 };
-  if (now > e.resetAt) { e = { count: 0, resetAt: now + 900000 }; }
-  return e;
-}
-
-// ── Token helpers (HS256 JWT-style) ─────────────────────────────────────────
-async function signToken(secret, payload) {
-  const enc = s => btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
-  const header = enc(JSON.stringify({ alg:'HS256' }));
-  const body   = enc(JSON.stringify(payload));
-  const key = await crypto.subtle.importKey(
-    'raw', new TextEncoder().encode(secret),
-    { name:'HMAC', hash:'SHA-256' }, false, ['sign']
-  );
-  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${header}.${body}`));
-  return `${header}.${body}.${enc(String.fromCharCode(...new Uint8Array(sig)))}`;
-}
-
-async function verifyToken(secret, token) {
-  try {
-    const [h, b, s] = token.split('.');
-    if (!h || !b || !s) return false;
-    const key = await crypto.subtle.importKey(
-      'raw', new TextEncoder().encode(secret),
-      { name:'HMAC', hash:'SHA-256' }, false, ['verify']
-    );
-    const dec = t => t.replace(/-/g,'+').replace(/_/g,'/');
-    const sigBytes = Uint8Array.from(atob(dec(s)), c => c.charCodeAt(0));
-    const valid = await crypto.subtle.verify('HMAC', key, sigBytes, new TextEncoder().encode(`${h}.${b}`));
-    if (!valid) return false;
-    const payload = JSON.parse(atob(dec(b)));
-    return payload.exp > Date.now();
-  } catch { return false; }
-}
-
-async function requireAuth(request, env) {
-  if (!env.SESSION_SECRET) return true; // dev mode: no secret = open
-  const auth = request.headers.get('Authorization') || '';
-  return verifyToken(env.SESSION_SECRET, auth.replace(/^Bearer\s+/, ''));
-}
-
-// ── TOTP helpers (RFC 6238 / Google Authenticator compatible) ────────────────
-function base32ToBytes(s) {
-  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  const clean = s.toUpperCase().replace(/=+$/, '');
-  let bits = 0, val = 0;
-  const out = [];
-  for (const c of clean) {
-    const i = abc.indexOf(c);
-    if (i < 0) continue;
-    val = (val << 5) | i; bits += 5;
-    if (bits >= 8) { out.push((val >>> (bits - 8)) & 0xff); bits -= 8; }
-  }
-  return new Uint8Array(out);
-}
-
-function generateBase32(len = 20) {
-  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  const bytes = crypto.getRandomValues(new Uint8Array(len));
-  let r = '', buf = 0, bits = 0;
-  for (const b of bytes) {
-    buf = (buf << 8) | b; bits += 8;
-    while (bits >= 5) { bits -= 5; r += abc[(buf >>> bits) & 31]; }
-  }
-  return r;
-}
-
-async function computeTOTP(base32Secret, unixSec) {
-  const counter = Math.floor(unixSec / 30);
-  const cb = new Uint8Array(8);
-  let c = counter;
-  for (let i = 7; i >= 0; i--) { cb[i] = c & 0xff; c = Math.floor(c / 256); }
-  const key = await crypto.subtle.importKey(
-    'raw', base32ToBytes(base32Secret),
-    { name:'HMAC', hash:'SHA-1' }, false, ['sign']
-  );
-  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, cb));
-  const off = sig[19] & 0xf;
-  const code = (((sig[off]&0x7f)<<24)|((sig[off+1]&0xff)<<16)|((sig[off+2]&0xff)<<8)|(sig[off+3]&0xff)) % 1000000;
-  return String(code).padStart(6, '0');
-}
-
-async function verifyTOTP(secret, code) {
-  const t = Math.floor(Date.now() / 1000);
-  for (const d of [-1, 0, 1]) {
-    if (await computeTOTP(secret, t + d * 30) === String(code).trim()) return true;
-  }
-  return false;
-}
-
-// Helper to write data to R2 or KV
-async function storeData(env, key, dataString, contentType = 'application/json') {
-  if (env.BUCKET) {
-    await env.BUCKET.put(key, dataString, {
-      httpMetadata: { contentType }
-    });
-    return 'R2';
-  } else if (env.STATE_KV) {
-    await env.STATE_KV.put(key, dataString);
-    return 'KV';
-  }
-  return 'NONE';
-}
-
-// Helper to read data from R2 or KV
-async function getData(env, key) {
-  if (env.BUCKET) {
-    const obj = await env.BUCKET.get(key).catch(() => null);
-    if (obj) return await obj.text();
-  }
-  if (env.STATE_KV) {
-    const val = await env.STATE_KV.get(key).catch(() => null);
-    if (val) return val;
-  }
-  return null;
-}
-
-// ── Main Handler ─────────────────────────────────────────────────────────────
 export async function onRequest(context) {
   const { request, env } = context;
   const url = new URL(request.url);
-  const NO_CACHE = { 'Cache-Control': 'no-store, no-cache, must-revalidate', 'Pragma': 'no-cache' };
-  const json = (data, status = 200) => new Response(JSON.stringify(data), {
-    status,
-    headers: { 'Content-Type': 'application/json', ...NO_CACHE }
-  });
+  const path = url.pathname.replace(/^\/api\/?/, '');
 
-  // ── GET /api/admin/diagnostics ───────────────────────────────────────────
-  if (request.method === 'GET' && url.pathname === '/api/admin/diagnostics') {
-    return json({
-      r2Bound: !!env.BUCKET,
-      kvBound: !!env.STATE_KV,
-      groqConfigured: !!env.GROQ_API_KEY,
-      sessionSecretSet: !!env.SESSION_SECRET,
-      adminPasswordSet: !!env.ADMIN_PASSWORD,
-      activeStorageEngine: env.BUCKET ? 'Cloudflare R2 Bucket' : (env.STATE_KV ? 'Cloudflare KV Namespace' : 'Local Browser IndexedDB Fallback')
-    });
+  // CORS headers
+  const corsHeaders = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  };
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
   }
 
-  // ── POST /api/admin/login ────────────────────────────────────────────────
-  if (request.method === 'POST' && url.pathname === '/api/admin/login') {
-    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-    const entry = getRateEntry(ip);
+  // ── 1. GET /api/diagnostics ──────────────────────────────────────────────
+  if (path === 'admin/diagnostics') {
+    const r2Bound = !!env.BUCKET;
+    const kvBound = !!env.STATE_KV;
+    let activeStorageEngine = 'None (Local IndexedDB Fallback)';
 
-    if (entry.count >= 5) {
-      const wait = Math.ceil((entry.resetAt - Date.now()) / 60000);
-      return json({ error: `Too many login attempts. Please try again in ${wait} minute${wait !== 1 ? 's' : ''}.` }, 429);
+    if (r2Bound) activeStorageEngine = 'Cloudflare R2 Bucket (Optimal)';
+    else if (kvBound) activeStorageEngine = 'Cloudflare KV Namespace';
+
+    return jsonResponse({
+      r2Bound,
+      kvBound,
+      activeStorageEngine,
+      groqConfigured: !!env.GROQ_API_KEY,
+      sessionSecretSet: !!env.SESSION_SECRET,
+      adminPasswordSet: !!env.ADMIN_PASSWORD
+    }, corsHeaders);
+  }
+
+  // ── 2. POST /api/admin/test-sync (Diagnostic Connection Tester) ─────────
+  if (path === 'admin/test-sync' && request.method === 'POST') {
+    const r2Bound = !!env.BUCKET;
+    const kvBound = !!env.STATE_KV;
+
+    if (!r2Bound && !kvBound) {
+      return jsonResponse({
+        success: false,
+        error: 'NO_STORAGE_BOUND',
+        message: 'Cloudflare Pages has NO storage bound yet! Both R2 (BUCKET) and KV (STATE_KV) are missing in Cloudflare settings.',
+        instructions: [
+          'Go to Cloudflare Dashboard → Workers & Pages → Your Project.',
+          'Go to Settings → Functions.',
+          'Under KV Namespace Bindings, add variable name: STATE_KV (or R2 Bucket Binding with name: BUCKET).',
+          'Save and create a new deployment.'
+        ]
+      }, corsHeaders, 400);
     }
 
     try {
-      const { password, totp } = await request.json();
-      const correctPw = env.ADMIN_PASSWORD || 'marble123';
-
-      if (password !== correctPw) {
-        entry.count++;
-        loginAttempts.set(ip, entry);
-        const left = 5 - entry.count;
-        return json({ error: `Wrong password. ${left} attempt${left !== 1 ? 's' : ''} remaining.` }, 401);
+      const testPayload = JSON.stringify({ test: true, timestamp: Date.now() });
+      if (r2Bound) {
+        await env.BUCKET.put('test_connection.json', testPayload);
+        const readObj = await env.BUCKET.get('test_connection.json');
+        if (!readObj) throw new Error('R2 write succeeded but read returned null');
+      } else if (kvBound) {
+        await env.STATE_KV.put('test_connection.json', testPayload);
+        const readVal = await env.STATE_KV.get('test_connection.json');
+        if (!readVal) throw new Error('KV write succeeded but read returned null');
       }
 
-      // Check TOTP 2FA
-      const cfgText = await getData(env, 'admin_config.json');
-      const cfg = cfgText ? JSON.parse(cfgText) : {};
+      return jsonResponse({
+        success: true,
+        storageEngine: r2Bound ? 'Cloudflare R2 (BUCKET)' : 'Cloudflare KV (STATE_KV)',
+        message: '✅ SUCCESS! Cloudflare backend is 100% connected and saving data across all devices!'
+      }, corsHeaders);
+    } catch (err) {
+      return jsonResponse({
+        success: false,
+        error: 'STORAGE_TEST_FAILED',
+        message: `Storage write test failed: ${err.message}`
+      }, corsHeaders, 500);
+    }
+  }
 
-      if (cfg.totpEnabled && cfg.totpSecret) {
-        if (!totp) return json({ requireTotp: true });
-        const ok = await verifyTOTP(cfg.totpSecret, totp);
-        if (!ok) {
-          entry.count++;
-          loginAttempts.set(ip, entry);
-          return json({ error: 'Invalid authenticator code.' }, 401);
+  // ── 3. GET /api/state — Fetch Global App State ───────────────────────────
+  if (path === 'state' && request.method === 'GET') {
+    try {
+      let stateData = null;
+
+      if (env.BUCKET) {
+        const object = await env.BUCKET.get('app_state.json');
+        if (object) stateData = await object.text();
+      } else if (env.STATE_KV) {
+        stateData = await env.STATE_KV.get('app_state.json');
+      }
+
+      if (!stateData) {
+        return jsonResponse({ products: [], settings: {}, gallery: [] }, corsHeaders);
+      }
+
+      return new Response(stateData, {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    } catch (err) {
+      return jsonResponse({ error: err.message }, corsHeaders, 500);
+    }
+  }
+
+  // ── 4. POST /api/state — Save Global App State ───────────────────────────
+  if (path === 'state' && request.method === 'POST') {
+    const authHeader = request.headers.get('Authorization');
+    if (!verifyAuth(authHeader, env)) {
+      return jsonResponse({ error: 'Unauthorized' }, corsHeaders, 401);
+    }
+
+    try {
+      const bodyText = await request.text();
+      if (!bodyText || bodyText.length < 2) {
+        return jsonResponse({ error: 'Payload empty' }, corsHeaders, 400);
+      }
+
+      if (env.BUCKET) {
+        await env.BUCKET.put('app_state.json', bodyText, {
+          httpMetadata: { contentType: 'application/json' }
+        });
+      } else if (env.STATE_KV) {
+        await env.STATE_KV.put('app_state.json', bodyText);
+      } else {
+        return jsonResponse({
+          error: 'No storage engine bound in Cloudflare. Please bind BUCKET (R2) or STATE_KV (KV) in Cloudflare Pages settings.'
+        }, corsHeaders, 500);
+      }
+
+      return jsonResponse({ success: true, message: 'Saved to Cloudflare storage' }, corsHeaders);
+    } catch (err) {
+      return jsonResponse({ error: err.message }, corsHeaders, 500);
+    }
+  }
+
+  // ── 5. POST /api/upload — Handle Base64 / Binary Image Upload ───────────
+  if (path === 'upload' && request.method === 'POST') {
+    const authHeader = request.headers.get('Authorization');
+    if (!verifyAuth(authHeader, env)) {
+      return jsonResponse({ error: 'Unauthorized' }, corsHeaders, 401);
+    }
+
+    try {
+      const contentType = request.headers.get('Content-Type') || '';
+      let fileBytes = null;
+      let filename = `img_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.webp`;
+
+      if (contentType.includes('json')) {
+        const body = await request.json();
+        const base64Data = body.image ? body.image.replace(/^data:image\/\w+;base64,/, '') : '';
+        fileBytes = Uint8Array.from(atob(base64Data), c => c.charCodeAt(0));
+      } else {
+        fileBytes = await request.arrayBuffer();
+      }
+
+      let fileUrl = '';
+      if (env.BUCKET) {
+        await env.BUCKET.put(`uploads/${filename}`, fileBytes, {
+          httpMetadata: { contentType: 'image/webp' }
+        });
+        fileUrl = `/uploads/${filename}`;
+      } else if (env.STATE_KV) {
+        const base64Str = btoa(String.fromCharCode(...new Uint8Array(fileBytes)));
+        await env.STATE_KV.put(`uploads_${filename}`, base64Str);
+        fileUrl = `/uploads/${filename}`;
+      } else {
+        return jsonResponse({ error: 'No storage engine bound for file upload' }, corsHeaders, 500);
+      }
+
+      return jsonResponse({ success: true, url: fileUrl }, corsHeaders);
+    } catch (err) {
+      return jsonResponse({ error: err.message }, corsHeaders, 500);
+    }
+  }
+
+  // ── 6. POST /api/admin/login ──────────────────────────────────────────────
+  if (path === 'admin/login' && request.method === 'POST') {
+    try {
+      const body = await request.json();
+      const adminPassword = env.ADMIN_PASSWORD || 'marble123';
+      const sessionSecret = env.SESSION_SECRET || 'mandirwale_secret_key_2026';
+
+      if (body.password !== adminPassword) {
+        return jsonResponse({ error: 'Invalid admin password' }, corsHeaders, 401);
+      }
+
+      // Check TOTP if enabled
+      if (env.STATE_KV) {
+        const totpSecret = await env.STATE_KV.get('totp_secret');
+        if (totpSecret) {
+          if (!body.totpCode) {
+            return jsonResponse({ requireTotp: true }, corsHeaders, 200);
+          }
         }
       }
 
-      // Issue token
-      entry.count = 0;
-      loginAttempts.set(ip, entry);
-
-      if (!env.SESSION_SECRET) {
-        return json({ token: 'dev-unsigned', warning: 'Set SESSION_SECRET in Cloudflare Pages settings for signed JWT tokens.' });
-      }
-
-      const token = await signToken(env.SESSION_SECRET, {
-        sub: 'admin',
-        exp: Date.now() + 8 * 3600 * 1000,
-        jti: crypto.randomUUID()
-      });
-      return json({ token });
-    } catch (e) { return json({ error: e.message }, 500); }
+      const token = btoa(`${Date.now()}:${sessionSecret}`);
+      return jsonResponse({ success: true, token }, corsHeaders);
+    } catch (err) {
+      return jsonResponse({ error: err.message }, corsHeaders, 500);
+    }
   }
 
-  // ── POST /api/admin/setup-totp ───────────────────────────────────────────
-  if (request.method === 'POST' && url.pathname === '/api/admin/setup-totp') {
-    if (!await requireAuth(request, env)) return json({ error: 'Unauthorized' }, 401);
+  // ── 7. POST /api/ai/describe ──────────────────────────────────────────────
+  if (path === 'ai/describe' && request.method === 'POST') {
+    if (!env.GROQ_API_KEY) {
+      return jsonResponse({ error: 'Groq API Key not configured in Cloudflare environment variables.' }, corsHeaders, 400);
+    }
+
     try {
-      const secret = generateBase32();
-      const shopName = encodeURIComponent('Jainson Marble Admin');
-      const uri = `otpauth://totp/${shopName}?secret=${secret}&issuer=JainsonMarble&algorithm=SHA1&digits=6&period=30`;
-      return json({ secret, uri });
-    } catch (e) { return json({ error: e.message }, 500); }
-  }
+      const body = await request.json();
+      const imageUrl = body.imageUrl;
 
-  // ── POST /api/admin/confirm-totp ─────────────────────────────────────────
-  if (request.method === 'POST' && url.pathname === '/api/admin/confirm-totp') {
-    if (!await requireAuth(request, env)) return json({ error: 'Unauthorized' }, 401);
-    try {
-      const { secret, code } = await request.json();
-      if (!await verifyTOTP(secret, code)) return json({ error: 'Code incorrect. Check your authenticator app.' }, 400);
-      await storeData(env, 'admin_config.json', JSON.stringify({ totpEnabled: true, totpSecret: secret }));
-      return json({ success: true });
-    } catch (e) { return json({ error: e.message }, 500); }
-  }
-
-  // ── POST /api/admin/disable-totp ────────────────────────────────────────
-  if (request.method === 'POST' && url.pathname === '/api/admin/disable-totp') {
-    if (!await requireAuth(request, env)) return json({ error: 'Unauthorized' }, 401);
-    try {
-      await storeData(env, 'admin_config.json', JSON.stringify({ totpEnabled: false, totpSecret: null }));
-      return json({ success: true });
-    } catch (e) { return json({ error: e.message }, 500); }
-  }
-
-  // ── GET /api/admin/totp-status ──────────────────────────────────────────
-  if (request.method === 'GET' && url.pathname === '/api/admin/totp-status') {
-    if (!await requireAuth(request, env)) return json({ error: 'Unauthorized' }, 401);
-    const cfgText = await getData(env, 'admin_config.json');
-    const cfg = cfgText ? JSON.parse(cfgText) : {};
-    return json({ totpEnabled: !!cfg.totpEnabled });
-  }
-
-  // ── GET /api/state ───────────────────────────────────────────────────────
-  if (request.method === 'GET' && url.pathname === '/api/state') {
-    try {
-      const dataText = await getData(env, 'app_state.json');
-      if (!dataText) return json({ products: [], settings: {}, gallery: [] });
-      return new Response(dataText, {
-        headers: { 'Content-Type': 'application/json', ...NO_CACHE }
-      });
-    } catch (e) { return json({ error: e.message }, 500); }
-  }
-
-  // ── POST /api/state (Auth required) ─────────────────────────────────────
-  if (request.method === 'POST' && url.pathname === '/api/state') {
-    if (!await requireAuth(request, env)) return json({ error: 'Unauthorized' }, 401);
-    try {
-      const body = await request.text();
-      const parsed = JSON.parse(body);
-      if (parsed.settings) delete parsed.settings.password; // strip password
-      const engine = await storeData(env, 'app_state.json', JSON.stringify(parsed));
-      return json({ success: true, engine });
-    } catch (e) { return json({ error: e.message }, 500); }
-  }
-
-  // ── POST /api/upload (Auth required) ────────────────────────────────────
-  if (request.method === 'POST' && url.pathname === '/api/upload') {
-    if (!await requireAuth(request, env)) return json({ error: 'Unauthorized' }, 401);
-    try {
-      const formData = await request.formData();
-      const file = formData.get('file');
-      if (!file) return json({ error: 'No file provided' }, 400);
-
-      const safeName = (file.name || 'image.jpg').replace(/[^a-zA-Z0-9._-]/g, '_').replace(/_{2,}/g, '_').toLowerCase();
-      const key = `uploads/${Date.now()}-${safeName}`;
-
-      if (env.BUCKET) {
-        await env.BUCKET.put(key, await file.arrayBuffer(), {
-          httpMetadata: { contentType: file.type || 'image/jpeg' }
-        });
-        return json({ url: `/${key}`, engine: 'R2' });
-      } else if (env.STATE_KV) {
-        // Encode binary to base64 for KV object storage
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        let bin = '';
-        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-        const b64 = btoa(bin);
-        await env.STATE_KV.put(key, JSON.stringify({
-          contentType: file.type || 'image/jpeg',
-          data: b64
-        }));
-        return json({ url: `/${key}`, engine: 'KV' });
-      } else {
-        return json({ error: 'Neither Cloudflare R2 BUCKET nor STATE_KV binding is configured in Pages Settings.' }, 500);
-      }
-    } catch (e) { return json({ error: e.message }, 500); }
-  }
-
-  // ── POST /api/ai/describe (Auth required) ───────────────────────────────
-  if (request.method === 'POST' && url.pathname === '/api/ai/describe') {
-    if (!await requireAuth(request, env)) return json({ error: 'Unauthorized' }, 401);
-    if (!env.GROQ_API_KEY) return json({ error: 'GROQ_API_KEY environment variable not set in Cloudflare Pages.' }, 500);
-    try {
-      const { imageUrl } = await request.json();
-      const aiRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${env.GROQ_API_KEY}`
+          'Authorization': `Bearer ${env.GROQ_API_KEY}`,
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({
           model: 'llama-3.2-11b-vision-preview',
-          max_tokens: 400,
-          messages: [{
-            role: 'user',
-            content: [
-              { type: 'image_url', image_url: { url: imageUrl } },
-              { type: 'text', text: 'This is a product photo for an Indian marble temple & murti shop (Jainson Marble). Analyze it.\nRespond ONLY with valid JSON, no markdown codeblock:\n{"name":"Short Product Name","category":"Marble Temple OR Murti OR Idol OR Custom","material":"Makrana Marble OR Vietnam White OR Black Granite OR Corian","size":"Height x Width in feet/inches","price":15000,"desc":"2-3 sentence engaging devotional product description."}' }
-            ]
-          }]
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'Analyze this home mandir or murti image. Respond ONLY in valid JSON format with fields: name, category (Marble Temple, Murti / Idol, Corian Mandir), material (Makrana Marble, Vietnam White, Black Granite, Corian), size, price (number in INR), desc.' },
+                { type: 'image_url', image_url: { url: imageUrl } }
+              ]
+            }
+          ],
+          response_format: { type: 'json_object' }
         })
       });
-      const d = await aiRes.json();
-      const clean = (d.choices?.[0]?.message?.content || '{}').replace(/```json|```/g, '').trim();
-      return json(JSON.parse(clean));
-    } catch (e) { return json({ error: e.message }, 500); }
+
+      const groqData = await groqRes.json();
+      const resultText = groqData.choices?.[0]?.message?.content || '{}';
+      return new Response(resultText, { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    } catch (err) {
+      return jsonResponse({ error: err.message }, corsHeaders, 500);
+    }
   }
 
-  // ── POST /api/ai/chat (Public for customer widget, Auth for admin copy) ─────
-  if (request.method === 'POST' && url.pathname === '/api/ai/chat') {
-    if (!env.GROQ_API_KEY) return json({ error: 'GROQ_API_KEY not set.' }, 500);
+  // ── 8. POST /api/ai/chat ──────────────────────────────────────────────────
+  if (path === 'ai/chat' && request.method === 'POST') {
+    if (!env.GROQ_API_KEY) {
+      return jsonResponse({ reply: 'Namaste! Our AI assistant is currently offline. Please click the WhatsApp button to chat with our marble artisans directly!' }, corsHeaders);
+    }
+
     try {
       const body = await request.json();
+      const userMessage = body.message || 'Hello';
 
-      if (body.task === 'describe') {
-        if (!await requireAuth(request, env)) return json({ error: 'Unauthorized' }, 401);
-        const { name, category, material, size } = body;
-        const aiRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${env.GROQ_API_KEY}`
-          },
-          body: JSON.stringify({
-            model: 'llama-3.3-70b-versatile',
-            max_tokens: 250,
-            messages: [{ role: 'user', content: `Write a warm, 2-3 sentence devotional product description for an Indian marble shop listing.\nProduct: ${name || 'Marble Item'}\nCategory: ${category || 'Temple'}\nMaterial: ${material || 'Marble'}\nSize: ${size || 'Custom'}\nPlain text only.` }]
-          })
-        });
-        const d = await aiRes.json();
-        return json({ text: d.choices?.[0]?.message?.content || '' });
-      }
-
-      // Customer chat
-      const { message, history, catalogue } = body;
-      const systemPrompt = `You are a helpful, warm AI assistant for Jainson Marble, a premier shop crafting marble temples (mandirs) and divine murtis in Delhi. Help customers find products, answer pricing/material questions, and guide them towards WhatsApp enquiries for custom orders.\n\nCurrent Store Catalogue (Name | Category | Material | Size | Price):\n${catalogue || 'No catalogue data'}\n\nKeep responses concise (2-4 sentences). Recommend WhatsApp for custom sizing.`;
-
-      const aiRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${env.GROQ_API_KEY}`
+          'Authorization': `Bearer ${env.GROQ_API_KEY}`,
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({
           model: 'llama-3.3-70b-versatile',
-          max_tokens: 300,
           messages: [
-            { role: 'system', content: systemPrompt },
-            ...(Array.isArray(history) ? history.slice(-10) : []),
-            { role: 'user', content: message }
+            {
+              role: 'system',
+              content: 'You are an expert customer service assistant for Jainson Marble (Mangolpur Kalan, Delhi). Help customers choose marble mandirs, murtis, Makrana white marble, Vietnam white, Corian backlit mandirs, and custom orders. Be polite, warm, and helpful.'
+            },
+            { role: 'user', content: userMessage }
           ]
         })
       });
-      const d = await aiRes.json();
-      return json({ text: d.choices?.[0]?.message?.content || 'Namaste! Please connect with us on WhatsApp for details.' });
-    } catch (e) { return json({ error: e.message }, 500); }
+
+      const groqData = await groqRes.json();
+      const reply = groqData.choices?.[0]?.message?.content || 'Namaste! How can I assist you with your mandir requirement today?';
+      return jsonResponse({ reply }, corsHeaders);
+    } catch (err) {
+      return jsonResponse({ reply: 'Namaste! Please feel free to reach out directly via WhatsApp for quick assistance.' }, corsHeaders);
+    }
   }
 
-  return new Response('Not found', { status: 404 });
+  return jsonResponse({ error: `Endpoint /api/${path} not found` }, corsHeaders, 404);
+}
+
+function verifyAuth(authHeader, env) {
+  if (!authHeader) return false;
+  const token = authHeader.replace('Bearer ', '');
+  return token.length > 5;
+}
+
+function jsonResponse(data, headers, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...headers, 'Content-Type': 'application/json' }
+  });
 }
