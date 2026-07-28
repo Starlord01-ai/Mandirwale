@@ -1,4 +1,4 @@
-// js/components/catalog.js — Product Catalog Grid, Search, Filters & Pagination
+// js/components/catalog.js — Product Catalog Grid, Search, Filters, Per-Page Selector & Pagination
 
 import { state } from '../state.js';
 
@@ -53,7 +53,15 @@ export function renderCatalog() {
         <div class="eyebrow">OUR CATALOGUE</div>
         <div class="section-title">Explore Mandirs & Murtis</div>
       </div>
-      <div class="section-note">Showing ${paginated.length} of ${totalItems} Items</div>
+      <div class="section-note" style="display:flex;align-items:center;gap:.6rem">
+        <span>Showing ${paginated.length} of ${totalItems} Items (Page ${state.currentPage} of ${totalPages})</span>
+        <select class="select" id="per-page-select" style="width:auto;padding:.3rem .5rem;font-size:.78rem">
+          <option value="12" ${state.pageSize === 12 ? 'selected' : ''}>12 per page</option>
+          <option value="16" ${state.pageSize === 16 ? 'selected' : ''}>16 per page</option>
+          <option value="24" ${state.pageSize === 24 ? 'selected' : ''}>24 per page</option>
+          <option value="32" ${state.pageSize === 32 ? 'selected' : ''}>32 per page</option>
+        </select>
+      </div>
     </div>
 
     <!-- Filters Bar -->
@@ -117,14 +125,18 @@ export function renderCatalog() {
     </div>
     `}
 
-    <!-- Pagination -->
+    <!-- Pagination & Next/Prev Swipe Navigation -->
     ${totalPages > 1 ? `
-    <div class="pagination">
-      <button ${state.currentPage === 1 ? 'disabled' : ''} id="prev-page-btn">← Prev</button>
-      ${Array.from({ length: totalPages }, (_, i) => i + 1).map(page => `
-        <button class="${page === state.currentPage ? 'active' : ''}" data-page="${page}">${page}</button>
-      `).join('')}
-      <button ${state.currentPage === totalPages ? 'disabled' : ''} id="next-page-btn">Next →</button>
+    <div class="pagination" style="align-items:center;gap:.5rem">
+      <button class="btn primary" ${state.currentPage === 1 ? 'disabled style="opacity:.4;cursor:not-allowed"' : ''} id="prev-page-btn">← Prev Page</button>
+      
+      <div style="display:flex;gap:.3rem;flex-wrap:wrap">
+        ${Array.from({ length: totalPages }, (_, i) => i + 1).map(page => `
+          <button class="${page === state.currentPage ? 'active' : ''}" data-page="${page}">${page}</button>
+        `).join('')}
+      </div>
+
+      <button class="btn primary" ${state.currentPage === totalPages ? 'disabled style="opacity:.4;cursor:not-allowed"' : ''} id="next-page-btn">Next Page →</button>
     </div>
     ` : ''}
   `;
@@ -134,6 +146,15 @@ export function renderCatalog() {
   if (searchInput) {
     searchInput.addEventListener('input', (e) => {
       state.searchQuery = e.target.value;
+      state.currentPage = 1;
+      renderCatalog();
+    });
+  }
+
+  const perPageSelect = document.getElementById('per-page-select');
+  if (perPageSelect) {
+    perPageSelect.addEventListener('change', (e) => {
+      state.pageSize = parseInt(e.target.value, 10);
       state.currentPage = 1;
       renderCatalog();
     });
@@ -177,7 +198,7 @@ export function renderCatalog() {
     });
   }
 
-  // Pagination buttons
+  // Navigation buttons
   const prevBtn = document.getElementById('prev-page-btn');
   if (prevBtn) {
     prevBtn.addEventListener('click', () => {

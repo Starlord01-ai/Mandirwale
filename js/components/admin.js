@@ -166,8 +166,8 @@ async function renderAdminDashboard() {
         </div>
       </div>
 
-      <!-- Products List -->
-      <div style="max-height:50vh;overflow-y:auto">
+      <!-- Products List Table with Explicit EDIT Button -->
+      <div style="max-height:55vh;overflow-y:auto">
         <table style="width:100%;border-collapse:collapse;font-size:.82rem">
           <thead>
             <tr style="background:var(--ink);color:var(--paper);text-align:left;position:sticky;top:0;z-index:2">
@@ -188,10 +188,51 @@ async function renderAdminDashboard() {
                 <td style="padding:.6rem">${p.category}</td>
                 <td style="padding:.6rem">₹${p.price ? p.price.toLocaleString('en-IN') : 'Request'}</td>
                 <td style="padding:.6rem;text-align:right">
+                  <button class="btn small primary" onclick="window.toggleEditRow('${p.id}')">✏️ Edit</button>
                   <button class="btn small" onclick="window.toggleFeatured('${p.id}')">${p.featured ? '★' : '☆'}</button>
                   <button class="btn small" onclick="window.toggleSold('${p.id}')">${p.sold ? 'Sold' : 'Avail'}</button>
                   <button class="btn small" onclick="window.duplicateProduct('${p.id}')">⧉</button>
                   <button class="btn small danger" onclick="window.deleteProduct('${p.id}')">✕</button>
+                </td>
+              </tr>
+
+              <!-- In-Line Product Edit Drawer -->
+              <tr id="edit-drawer-${p.id}" style="display:none;background:var(--stone)">
+                <td colspan="6" style="padding:.8rem">
+                  <div style="font-weight:700;margin-bottom:.5rem;font-family:var(--font-serif)">Edit Details for "${p.name}"</div>
+                  <div class="form-grid" style="font-size:.8rem">
+                    <label>Product Title <input class="input" id="edit-name-${p.id}" value="${(p.name || '').replace(/"/g, '&quot;')}"></label>
+                    <label>Category
+                      <select class="select" id="edit-cat-${p.id}">
+                        <option value="Marble Temple" ${p.category === 'Marble Temple' ? 'selected' : ''}>Marble Temple</option>
+                        <option value="Murti / Idol" ${p.category === 'Murti / Idol' ? 'selected' : ''}>Murti / Idol</option>
+                        <option value="Corian Mandir" ${p.category === 'Corian Mandir' ? 'selected' : ''}>Corian Mandir</option>
+                        <option value="Custom" ${p.category === 'Custom' ? 'selected' : ''}>Custom</option>
+                      </select>
+                    </label>
+                    <label>Material
+                      <select class="select" id="edit-mat-${p.id}">
+                        <option value="Makrana Marble" ${p.material === 'Makrana Marble' ? 'selected' : ''}>Makrana Marble</option>
+                        <option value="Vietnam White" ${p.material === 'Vietnam White' ? 'selected' : ''}>Vietnam White</option>
+                        <option value="Black Granite" ${p.material === 'Black Granite' ? 'selected' : ''}>Black Granite</option>
+                        <option value="Corian" ${p.material === 'Corian' ? 'selected' : ''}>Corian</option>
+                      </select>
+                    </label>
+                    <label>Size / Dimensions <input class="input" id="edit-size-${p.id}" value="${(p.size || '').replace(/"/g, '&quot;')}"></label>
+                    <label>Price (₹) <input type="number" class="input" id="edit-price-${p.id}" value="${p.price || 0}"></label>
+                    <label class="full">Image URL
+                      <div style="display:flex;gap:.4rem">
+                        <input class="input" id="edit-img-${p.id}" value="${(p.image || '').replace(/"/g, '&quot;')}">
+                        <button class="btn small" onclick="window.uploadEditImg('${p.id}')">Upload</button>
+                        <button class="btn small ai" onclick="window.aiScanEditImg('${p.id}')">✨ AI Scan</button>
+                      </div>
+                    </label>
+                    <label class="full">Description <textarea class="textarea" id="edit-desc-${p.id}">${p.description || ''}</textarea></label>
+                  </div>
+                  <div style="display:flex;gap:.5rem;margin-top:.6rem;justify-content:flex-end">
+                    <button class="btn small primary" onclick="window.saveProductEdit('${p.id}')">💾 Save Changes</button>
+                    <button class="btn small" onclick="window.toggleEditRow('${p.id}')">Cancel</button>
+                  </div>
                 </td>
               </tr>
             `).join('')}
@@ -373,64 +414,6 @@ async function renderAdminDashboard() {
     input.click();
   });
 
-  // Gallery Photo Upload
-  document.getElementById('btn-upload-gal-photo')?.addEventListener('click', async () => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    input.onchange = async () => {
-      if (input.files?.[0]) {
-        try {
-          const res = await uploadImageFile(input.files[0]);
-          document.getElementById('new-gal-url').value = res.url;
-          window.showToast('Gallery photo uploaded!');
-        } catch (e) {
-          const webp = await compressImageToWebP(input.files[0]);
-          document.getElementById('new-gal-url').value = webp;
-          window.showToast('Gallery photo compressed locally');
-        }
-      }
-    };
-    input.click();
-  });
-
-  document.getElementById('btn-add-gal-photo')?.addEventListener('click', () => {
-    const url = document.getElementById('new-gal-url')?.value;
-    if (!url) return;
-    state.gallery.unshift(url);
-    saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
-    renderAdminDashboard();
-    window.showToast('Added photo to customer showcase gallery!');
-  });
-
-  // Vision AI Scan
-  document.getElementById('btn-ai-vision-new')?.addEventListener('click', async () => {
-    const imgUrl = document.getElementById('new-p-image')?.value;
-    if (!imgUrl) {
-      window.showToast('Please upload or enter an image URL first!');
-      return;
-    }
-    const btn = document.getElementById('btn-ai-vision-new');
-    btn.disabled = true;
-    btn.textContent = 'Scanning with Vision AI...';
-
-    try {
-      const aiData = await describeImageWithAI(imgUrl);
-      if (aiData.name) document.getElementById('new-p-name').value = aiData.name;
-      if (aiData.category) document.getElementById('new-p-category').value = aiData.category;
-      if (aiData.material) document.getElementById('new-p-material').value = aiData.material;
-      if (aiData.size) document.getElementById('new-p-size').value = aiData.size;
-      if (aiData.price) document.getElementById('new-p-price').value = aiData.price;
-      if (aiData.desc) document.getElementById('new-p-desc').value = aiData.desc;
-      window.showToast('AI auto-filled product details!');
-    } catch (e) {
-      window.showToast(`Vision AI error: ${e.message}`);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = '✨ Vision AI Scan';
-    }
-  });
-
   // Save New Product
   document.getElementById('btn-save-new-product')?.addEventListener('click', () => {
     const name = document.getElementById('new-p-name')?.value;
@@ -601,6 +584,72 @@ async function initTotpSection() {
 }
 
 // Global helper functions attached to window for inline onclicks
+window.toggleEditRow = (id) => {
+  const row = document.getElementById(`edit-drawer-${id}`);
+  if (row) {
+    row.style.display = row.style.display === 'none' ? 'table-row' : 'none';
+  }
+};
+
+window.saveProductEdit = (id) => {
+  const p = state.products.find(item => item.id === id);
+  if (!p) return;
+
+  p.name = document.getElementById(`edit-name-${id}`)?.value || p.name;
+  p.category = document.getElementById(`edit-cat-${id}`)?.value || p.category;
+  p.material = document.getElementById(`edit-mat-${id}`)?.value || p.material;
+  p.size = document.getElementById(`edit-size-${id}`)?.value || p.size;
+  p.price = parseInt(document.getElementById(`edit-price-${id}`)?.value, 10) || 0;
+  p.image = document.getElementById(`edit-img-${id}`)?.value || p.image;
+  p.description = document.getElementById(`edit-desc-${id}`)?.value || p.description;
+
+  saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
+  renderAdminDashboard();
+  window.renderCatalog();
+  window.showToast(`Saved changes for "${p.name}"!`);
+};
+
+window.uploadEditImg = (id) => {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.onchange = async () => {
+    if (input.files?.[0]) {
+      try {
+        const res = await uploadImageFile(input.files[0]);
+        document.getElementById(`edit-img-${id}`).value = res.url;
+        window.showToast('Photo uploaded!');
+      } catch (e) {
+        const webp = await compressImageToWebP(input.files[0]);
+        document.getElementById(`edit-img-${id}`).value = webp;
+        window.showToast('Photo compressed locally');
+      }
+    }
+  };
+  input.click();
+};
+
+window.aiScanEditImg = async (id) => {
+  const imgUrl = document.getElementById(`edit-img-${id}`)?.value;
+  if (!imgUrl) {
+    window.showToast('Please upload or enter an image URL first!');
+    return;
+  }
+
+  try {
+    const aiData = await describeImageWithAI(imgUrl);
+    if (aiData.name) document.getElementById(`edit-name-${id}`).value = aiData.name;
+    if (aiData.category) document.getElementById(`edit-cat-${id}`).value = aiData.category;
+    if (aiData.material) document.getElementById(`edit-mat-${id}`).value = aiData.material;
+    if (aiData.size) document.getElementById(`edit-size-${id}`).value = aiData.size;
+    if (aiData.price) document.getElementById(`edit-price-${id}`).value = aiData.price;
+    if (aiData.desc) document.getElementById(`edit-desc-${id}`).value = aiData.desc;
+    window.showToast('AI auto-filled product details!');
+  } catch (e) {
+    window.showToast(`Vision AI error: ${e.message}`);
+  }
+};
+
 window.toggleFeatured = (id) => {
   const p = state.products.find(item => item.id === id);
   if (p) {
