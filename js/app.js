@@ -1,4 +1,4 @@
-// js/app.js — Main Application Bootstrap & Controller
+// js/app.js — Robust Application Bootstrap & Controller
 
 import { state, DEFAULT_STATE, loadLocalStore, saveLocalStore } from './state.js';
 import { fetchState } from './api.js';
@@ -34,14 +34,18 @@ window.showToast = (msg, duration = 3000) => {
 };
 
 window.resetToFreshDefaults = async () => {
-  state.products = DEFAULT_STATE.products;
-  state.gallery = DEFAULT_STATE.gallery;
-  state.settings = DEFAULT_STATE.settings;
-  await saveLocalStore({
-    products: state.products,
-    gallery: state.gallery,
-    settings: state.settings
-  });
+  state.products = [...DEFAULT_STATE.products];
+  state.gallery = [...DEFAULT_STATE.gallery];
+  state.settings = { ...DEFAULT_STATE.settings };
+  try {
+    await saveLocalStore({
+      products: state.products,
+      gallery: state.gallery,
+      settings: state.settings
+    });
+  } catch (e) {
+    console.warn('Could not save reset to IndexedDB:', e);
+  }
   renderHero();
   renderCatalog();
   renderGallery();
@@ -50,51 +54,55 @@ window.resetToFreshDefaults = async () => {
 
 // Global image fallback handler
 window.handleImgError = (imgEl) => {
+  if (!imgEl) return;
   imgEl.onerror = null;
   imgEl.src = 'https://images.unsplash.com/photo-1609766857041-ed402ea8069a?q=80&w=800&auto=format&fit=crop';
 };
 
 // ── Application Initialization ─────────────────────────────────────────────
 async function initApp() {
-  const serverState = await fetchState();
-  const localState = await loadLocalStore();
+  try {
+    const serverState = await fetchState().catch(() => null);
+    const localState = await loadLocalStore().catch(() => null);
 
-  if (serverState && Array.isArray(serverState.products) && serverState.products.length > 0) {
-    state.products = serverState.products;
-    state.gallery = serverState.gallery || DEFAULT_STATE.gallery;
-    state.settings = serverState.settings || DEFAULT_STATE.settings;
-  } else if (localState && Array.isArray(localState.products) && localState.products.length > 0) {
-    // Sanity check: if localState contains broken image URLs, reset to default state
-    const hasBrokenUrl = localState.products.some(p => p.image && p.image.includes('photo-1567591414436'));
-    if (hasBrokenUrl) {
-      state.products = DEFAULT_STATE.products;
-      state.gallery = DEFAULT_STATE.gallery;
-      state.settings = DEFAULT_STATE.settings;
-    } else {
+    if (serverState && Array.isArray(serverState.products) && serverState.products.length > 0) {
+      state.products = serverState.products;
+      state.gallery = Array.isArray(serverState.gallery) ? serverState.gallery : DEFAULT_STATE.gallery;
+      state.settings = serverState.settings || DEFAULT_STATE.settings;
+    } else if (localState && Array.isArray(localState.products) && localState.products.length > 0) {
       state.products = localState.products;
-      state.gallery = localState.gallery || DEFAULT_STATE.gallery;
+      state.gallery = Array.isArray(localState.gallery) ? localState.gallery : DEFAULT_STATE.gallery;
       state.settings = localState.settings || DEFAULT_STATE.settings;
+    } else {
+      state.products = [...DEFAULT_STATE.products];
+      state.gallery = [...DEFAULT_STATE.gallery];
+      state.settings = { ...DEFAULT_STATE.settings };
     }
-  } else {
-    state.products = DEFAULT_STATE.products;
-    state.gallery = DEFAULT_STATE.gallery;
-    state.settings = DEFAULT_STATE.settings;
+  } catch (err) {
+    console.error('App init state load error, using default state:', err);
+    state.products = [...DEFAULT_STATE.products];
+    state.gallery = [...DEFAULT_STATE.gallery];
+    state.settings = { ...DEFAULT_STATE.settings };
   }
 
-  // Mirror to local IndexedDB
-  await saveLocalStore({
-    products: state.products,
-    gallery: state.gallery,
-    settings: state.settings
-  });
+  // Always attempt local IndexedDB mirror
+  try {
+    await saveLocalStore({
+      products: state.products,
+      gallery: state.gallery,
+      settings: state.settings
+    });
+  } catch (e) {
+    console.warn('IndexedDB mirror error:', e);
+  }
 
-  // Render all components
-  renderHero();
-  renderCatalog();
-  renderGallery();
-  renderChatbot();
-  initLightbox();
-  updateCartBadge();
+  // Guaranteed UI rendering
+  try { renderHero(); } catch (e) { console.error('Hero render error:', e); }
+  try { renderCatalog(); } catch (e) { console.error('Catalog render error:', e); }
+  try { renderGallery(); } catch (e) { console.error('Gallery render error:', e); }
+  try { renderChatbot(); } catch (e) { console.error('Chatbot render error:', e); }
+  try { initLightbox(); } catch (e) { console.error('Lightbox init error:', e); }
+  try { updateCartBadge(); } catch (e) { console.error('Cart badge error:', e); }
 
   // Global listeners
   document.getElementById('brand-link')?.addEventListener('click', () => {
@@ -146,15 +154,23 @@ async function initApp() {
   }
 
   // Scroll Fade Rise Animations
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach(entry => {
-      if (entry.isIntersecting) {
-        entry.target.classList.add('visible');
-      }
-    });
-  }, { threshold: 0.1 });
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('visible');
+        }
+      });
+    }, { threshold: 0.1 });
 
-  document.querySelectorAll('.fade-rise').forEach(el => observer.observe(el));
+    document.querySelectorAll('.fade-rise').forEach(el => observer.observe(el));
+  } else {
+    document.querySelectorAll('.fade-rise').forEach(el => el.classList.add('visible'));
+  }
 }
 
-document.addEventListener('DOMContentLoaded', initApp);
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initApp);
+} else {
+  initApp();
+}

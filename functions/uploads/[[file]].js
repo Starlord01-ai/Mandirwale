@@ -1,40 +1,46 @@
-// functions/uploads/[[file]].js
-// Serves uploaded images stored in Cloudflare R2 or KV fallback.
+// functions/uploads/[[file]].js — Serve R2 / KV Uploaded Images
 
 export async function onRequest(context) {
   const { request, env } = context;
   const url = new URL(request.url);
-  const key = url.pathname.slice(1); // e.g. "uploads/1234-temple.jpg"
+  const filename = url.pathname.replace(/^\/uploads\/?/, '');
 
-  // 1. Try fetching from Cloudflare R2 Bucket
-  if (env.BUCKET) {
-    try {
-      const object = await env.BUCKET.get(key);
+  if (!filename) {
+    return new Response('File not specified', { status: 400 });
+  }
+
+  try {
+    // 1. Try R2 Bucket
+    if (env.BUCKET) {
+      const object = await env.BUCKET.get(`uploads/${filename}`);
       if (object) {
         const headers = new Headers();
         object.writeHttpMetadata(headers);
-        headers.set("Cache-Control", "public, max-age=31536000, immutable");
+        headers.set('etag', object.httpEtag);
+        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+        headers.set('Access-Control-Allow-Origin', '*');
         return new Response(object.body, { headers });
       }
-    } catch (e) { /* fallback to KV */ }
-  }
+    }
 
-  // 2. Try fetching from Cloudflare KV Namespace
-  if (env.STATE_KV) {
-    try {
-      const raw = await env.STATE_KV.get(key);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        const bytes = Uint8Array.from(atob(parsed.data), c => c.charCodeAt(0));
+    // 2. Try KV Fallback
+    if (env.STATE_KV) {
+      const base64Str = await env.STATE_KV.get(`uploads_${filename}`);
+      if (base64Str) {
+        const binary = atob(base64Str);
+        const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
         return new Response(bytes, {
           headers: {
-            "Content-Type": parsed.contentType || "image/jpeg",
-            "Cache-Control": "public, max-age=31536000, immutable"
+            'Content-Type': 'image/webp',
+            'Cache-Control': 'public, max-age=31536000, immutable',
+            'Access-Control-Allow-Origin': '*'
           }
         });
       }
-    } catch (e) { /* image not found */ }
-  }
+    }
 
-  return new Response("Image not found", { status: 404 });
+    return new Response('File not found', { status: 404 });
+  } catch (err) {
+    return new Response(`Upload serve error: ${err.message}`, { status: 500 });
+  }
 }
