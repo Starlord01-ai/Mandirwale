@@ -1,3 +1,11 @@
 name = "mandirwale"
 compatibility_date = "2026-01-01"
 pages_build_output_dir = "./"
+
+[[kv_namespaces]]
+binding = "STATE_KV"
+id = "d5779d0df2a444a4aa25df90b8e78236"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "mandir-images"
