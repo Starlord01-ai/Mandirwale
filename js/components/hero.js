@@ -9,6 +9,8 @@ export function renderHero() {
   const s = state.settings || {};
   const featuredProduct = state.products.find(p => p.featured) || state.products[0];
 
+  window.renderHero = renderHero;
+
   container.innerHTML = `
     <div class="hero">
       <div class="hero-copy fade-rise visible">
@@ -72,7 +74,7 @@ export function renderHero() {
     <div class="section">
       <div style="text-align:center;margin-bottom:1rem">
         <div class="eyebrow">CRAFTSMANSHIP PROCESS</div>
-        <h2 style="font-size:1.6rem;margin:0">How Our Master Mandirs Are Carved</h2>
+        <h2 style="font-size:1.5rem;margin:0">How Our Master Mandirs Are Carved</h2>
       </div>
       <div class="process-grid">
         <div class="process-step">

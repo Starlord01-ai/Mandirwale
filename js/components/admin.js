@@ -128,7 +128,7 @@ async function renderAdminDashboard() {
       <button class="active" data-admin-tab="products">📦 Products (${state.products.length})</button>
       <button data-admin-tab="imports">📄 PDF / File Import & Export</button>
       <button data-admin-tab="gallery">🖼️ Gallery (${state.gallery.length})</button>
-      <button data-admin-tab="settings">⚙️ Settings</button>
+      <button data-admin-tab="settings">⚙️ Settings & Hero Banner</button>
       <button data-admin-tab="security">🔐 Security & 2FA</button>
     </div>
 
@@ -201,12 +201,16 @@ async function renderAdminDashboard() {
               <tr style="border-bottom:1px solid var(--line)">
                 <td style="padding:.6rem"><input type="checkbox" class="product-cb" data-id="${p.id}"></td>
                 <td style="padding:.6rem"><img src="${p.image}" width="40" height="40" style="object-fit:cover;border-radius:4px" onerror="window.handleImgError(this)"></td>
-                <td style="padding:.6rem"><strong>${p.name}</strong><br><span style="color:var(--muted);font-size:.72rem">${p.material}</span></td>
+                <td style="padding:.6rem">
+                  <strong>${p.name}</strong>
+                  ${p.featured ? '<span style="background:var(--gold);color:#000;font-size:.6rem;padding:.1rem .3rem;border-radius:3px;margin-left:.3rem">★ SHOWCASE</span>' : ''}
+                  <br><span style="color:var(--muted);font-size:.72rem">${p.material}</span>
+                </td>
                 <td style="padding:.6rem">${p.category}</td>
                 <td style="padding:.6rem">₹${p.price ? p.price.toLocaleString('en-IN') : 'Request'}</td>
                 <td style="padding:.6rem;text-align:right">
                   <button class="btn small primary" onclick="window.toggleEditRow('${p.id}')">✏️ Edit</button>
-                  <button class="btn small" onclick="window.toggleFeatured('${p.id}')">${p.featured ? '★' : '☆'}</button>
+                  <button class="btn small ${p.featured ? 'primary' : ''}" onclick="window.toggleFeatured('${p.id}')" title="Set as Homepage Showcase">${p.featured ? '★ Showcase' : '☆ Make Showcase'}</button>
                   <button class="btn small" onclick="window.toggleSold('${p.id}')">${p.sold ? 'Sold' : 'Avail'}</button>
                   <button class="btn small" onclick="window.duplicateProduct('${p.id}')">⧉</button>
                   <button class="btn small danger" onclick="window.deleteProduct('${p.id}')">✕</button>
@@ -216,7 +220,7 @@ async function renderAdminDashboard() {
               <!-- In-Line Product Edit Drawer -->
               <tr id="edit-drawer-${p.id}" style="display:none;background:var(--stone)">
                 <td colspan="6" style="padding:.8rem">
-                  <div style="font-weight:700;margin-bottom:.5rem;font-family:var(--font-serif)">Edit Details for "${p.name}"</div>
+                  <div style="font-weight:700;margin-bottom:.5rem;font-family:var(--font-serif)">Edit Details & Photo for "${p.name}"</div>
                   <div class="form-grid" style="font-size:.8rem">
                     <label>Product Title <input class="input" id="edit-name-${p.id}" value="${(p.name || '').replace(/"/g, '&quot;')}"></label>
                     <label>Category
@@ -237,10 +241,10 @@ async function renderAdminDashboard() {
                     </label>
                     <label>Size / Dimensions <input class="input" id="edit-size-${p.id}" value="${(p.size || '').replace(/"/g, '&quot;')}"></label>
                     <label>Price (₹) <input type="number" class="input" id="edit-price-${p.id}" value="${p.price || 0}"></label>
-                    <label class="full">Image URL
+                    <label class="full">Image / Photo URL
                       <div style="display:flex;gap:.4rem">
                         <input class="input" id="edit-img-${p.id}" value="${(p.image || '').replace(/"/g, '&quot;')}">
-                        <button class="btn small" onclick="window.uploadEditImg('${p.id}')">Upload</button>
+                        <button class="btn small" onclick="window.uploadEditImg('${p.id}')">Upload Photo</button>
                         <button class="btn small ai" onclick="window.aiScanEditImg('${p.id}')">✨ AI Scan</button>
                       </div>
                     </label>
@@ -320,9 +324,20 @@ async function renderAdminDashboard() {
       </div>
     </div>
 
-    <!-- TAB 4: SETTINGS -->
+    <!-- TAB 4: SETTINGS & HERO BANNER PHOTOS -->
     <div class="admin-tab-content" id="tab-settings">
-      <h4 style="font-family:var(--font-serif);margin:0 0 .8rem">Store & Contact Settings</h4>
+      <h4 style="font-family:var(--font-serif);margin:0 0 .8rem">Store Contact & Homepage Banner Settings</h4>
+      
+      <!-- Top Main Hero Photo Settings -->
+      <div style="background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:1rem;margin-bottom:1rem">
+        <h5 style="margin:0 0 .5rem">🖼️ Homepage Top Main Hero Banner Photo</h5>
+        <div style="display:flex;gap:.5rem;margin-bottom:.5rem">
+          <input class="input" id="set-hero-img" value="${state.settings.heroImg || ''}" placeholder="Image URL or upload photo">
+          <button class="btn" id="btn-upload-hero-img">Upload Photo</button>
+        </div>
+        <p style="font-size:.75rem;color:var(--muted);margin:0">This controls the large main photo displayed next to the top headline.</p>
+      </div>
+
       <div class="form-grid">
         <label>Shop Name <input class="input" id="set-shop" value="${state.settings.shopName || ''}"></label>
         <label>WhatsApp Number <input class="input" id="set-wa" value="${state.settings.whatsapp || ''}"></label>
@@ -332,7 +347,7 @@ async function renderAdminDashboard() {
         <label class="full">Hero Headline <input class="input" id="set-hero-title" value="${state.settings.heroTitle || ''}"></label>
         <label class="full">Hero Sub-headline <input class="input" id="set-hero-sub" value="${state.settings.heroSub || ''}"></label>
       </div>
-      <button class="btn primary" id="btn-save-settings" style="margin-top:1rem">💾 Save Store Settings</button>
+      <button class="btn primary" id="btn-save-settings" style="margin-top:1rem">💾 Save Store & Hero Settings</button>
     </div>
 
     <!-- TAB 5: SECURITY & 2FA -->
@@ -392,8 +407,30 @@ async function renderAdminDashboard() {
     await autoSaveState();
   });
 
+  // Upload Top Hero Main Photo
+  document.getElementById('btn-upload-hero-img')?.addEventListener('click', async () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = async () => {
+      if (input.files?.[0]) {
+        try {
+          const res = await uploadImageFile(input.files[0]);
+          document.getElementById('set-hero-img').value = res.url;
+          window.showToast('Hero photo uploaded!');
+        } catch (e) {
+          const webp = await compressImageToWebP(input.files[0]);
+          document.getElementById('set-hero-img').value = webp;
+          window.showToast('Hero photo saved locally');
+        }
+      }
+    };
+    input.click();
+  });
+
   // Save Store Settings
   document.getElementById('btn-save-settings')?.addEventListener('click', async () => {
+    state.settings.heroImg = document.getElementById('set-hero-img')?.value || state.settings.heroImg;
     state.settings.shopName = document.getElementById('set-shop')?.value || '';
     state.settings.whatsapp = document.getElementById('set-wa')?.value || '';
     state.settings.phone = document.getElementById('set-phone')?.value || '';
@@ -403,6 +440,7 @@ async function renderAdminDashboard() {
     state.settings.heroSub = document.getElementById('set-hero-sub')?.value || '';
 
     await autoSaveState();
+    if (window.renderHero) window.renderHero();
   });
 
   // Add Product Form Toggle
@@ -549,6 +587,7 @@ window.saveProductEdit = async (id) => {
   await autoSaveState();
   renderAdminDashboard();
   window.renderCatalog();
+  if (window.renderHero) window.renderHero();
 };
 
 window.uploadEditImg = (id) => {
@@ -593,13 +632,14 @@ window.aiScanEditImg = async (id) => {
 };
 
 window.toggleFeatured = async (id) => {
-  const p = state.products.find(item => item.id === id);
-  if (p) {
-    p.featured = !p.featured;
-    await autoSaveState();
-    renderAdminDashboard();
-    window.renderCatalog();
-  }
+  state.products.forEach(p => {
+    if (p.id === id) p.featured = !p.featured;
+    else if (p.featured) p.featured = false; // ensure single main showcase item
+  });
+  await autoSaveState();
+  renderAdminDashboard();
+  window.renderCatalog();
+  if (window.renderHero) window.renderHero();
 };
 
 window.toggleSold = async (id) => {
@@ -631,6 +671,7 @@ window.deleteProduct = async (id) => {
   await autoSaveState();
   renderAdminDashboard();
   window.renderCatalog();
+  if (window.renderHero) window.renderHero();
 };
 
 window.moveGallery = async (index, delta) => {

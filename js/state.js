@@ -89,7 +89,7 @@ export const state = {
   searchQuery: '',
   sortBy: 'featured',
   currentPage: 1,
-  pageSize: 16 // Increased per page items to 16
+  pageSize: 16
 };
 
 // ── IndexedDB Engine ──────────────────────────────────────────────────────────
