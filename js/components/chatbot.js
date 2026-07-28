@@ -86,7 +86,7 @@ async function handleSend() {
 
   try {
     const res = await chatWithAI(text, chatHistory, catalogueStr);
-    msgContainer.removeChild(typingDiv);
+    if (typingDiv.parentNode) msgContainer.removeChild(typingDiv);
 
     const botDiv = document.createElement('div');
     botDiv.className = 'chat-msg bot';
@@ -96,7 +96,7 @@ async function handleSend() {
     chatHistory.push({ role: 'user', content: text });
     chatHistory.push({ role: 'assistant', content: res.text });
   } catch (e) {
-    msgContainer.removeChild(typingDiv);
+    if (typingDiv.parentNode) msgContainer.removeChild(typingDiv);
     const errDiv = document.createElement('div');
     errDiv.className = 'chat-msg bot';
     errDiv.textContent = 'Unable to connect to AI server right now. Please message us directly on WhatsApp!';

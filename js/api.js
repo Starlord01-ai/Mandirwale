@@ -113,16 +113,25 @@ export async function describeImageWithAI(imageUrl) {
   return await res.json();
 }
 
-export async function generateAIDescription(name, material) {
-  const res = await fetch(`${API_BASE}/ai/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: `Generate a short product description for a ${material} ${name}.` })
-  });
+export async function chatWithAI(message, history = [], catalogueContext = '') {
+  try {
+    const res = await fetch(`${API_BASE}/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, history, context: catalogueContext })
+    });
 
-  if (!res.ok) return 'Handcrafted premium marble mandir.';
-  const data = await res.json();
-  return data.reply;
+    if (!res.ok) return { text: 'Namaste! Please feel free to message us on WhatsApp for quick assistance.' };
+    const data = await res.json();
+    return { text: data.reply || data.text || 'Namaste! How can I assist you?' };
+  } catch {
+    return { text: 'Namaste! Please feel free to message us on WhatsApp for quick assistance.' };
+  }
+}
+
+export async function generateAIDescription(name, material) {
+  const res = await chatWithAI(`Generate a short product description for a ${material} ${name}.`);
+  return res.text;
 }
 
 export async function setupTotp() {
