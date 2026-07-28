@@ -128,7 +128,7 @@ async function renderAdminDashboard() {
       <button class="active" data-admin-tab="products">📦 Products (${state.products.length})</button>
       <button data-admin-tab="imports">📄 PDF / File Import & Export</button>
       <button data-admin-tab="gallery">🖼️ Gallery (${state.gallery.length})</button>
-      <button data-admin-tab="settings">⚙️ Settings & Hero Banner</button>
+      <button data-admin-tab="settings">⚙️ Settings</button>
       <button data-admin-tab="security">🔐 Security & 2FA</button>
     </div>
 
@@ -210,7 +210,7 @@ async function renderAdminDashboard() {
                 <td style="padding:.6rem">₹${p.price ? p.price.toLocaleString('en-IN') : 'Request'}</td>
                 <td style="padding:.6rem;text-align:right">
                   <button class="btn small primary" onclick="window.toggleEditRow('${p.id}')">✏️ Edit</button>
-                  <button class="btn small ${p.featured ? 'primary' : ''}" onclick="window.toggleFeatured('${p.id}')" title="Set as Homepage Showcase">${p.featured ? '★ Showcase' : '☆ Make Showcase'}</button>
+                  <button class="btn small" onclick="window.toggleFeatured('${p.id}')">${p.featured ? '★' : '☆'}</button>
                   <button class="btn small" onclick="window.toggleSold('${p.id}')">${p.sold ? 'Sold' : 'Avail'}</button>
                   <button class="btn small" onclick="window.duplicateProduct('${p.id}')">⧉</button>
                   <button class="btn small danger" onclick="window.deleteProduct('${p.id}')">✕</button>
@@ -324,19 +324,9 @@ async function renderAdminDashboard() {
       </div>
     </div>
 
-    <!-- TAB 4: SETTINGS & HERO BANNER PHOTOS -->
+    <!-- TAB 4: SETTINGS -->
     <div class="admin-tab-content" id="tab-settings">
-      <h4 style="font-family:var(--font-serif);margin:0 0 .8rem">Store Contact & Homepage Banner Settings</h4>
-      
-      <!-- Top Main Hero Photo Settings -->
-      <div style="background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:1rem;margin-bottom:1rem">
-        <h5 style="margin:0 0 .5rem">🖼️ Homepage Top Main Hero Banner Photo</h5>
-        <div style="display:flex;gap:.5rem;margin-bottom:.5rem">
-          <input class="input" id="set-hero-img" value="${state.settings.heroImg || ''}" placeholder="Image URL or upload photo">
-          <button class="btn" id="btn-upload-hero-img">Upload Photo</button>
-        </div>
-        <p style="font-size:.75rem;color:var(--muted);margin:0">This controls the large main photo displayed next to the top headline.</p>
-      </div>
+      <h4 style="font-family:var(--font-serif);margin:0 0 .8rem">Store & Contact Settings</h4>
 
       <div class="form-grid">
         <label>Shop Name <input class="input" id="set-shop" value="${state.settings.shopName || ''}"></label>
@@ -347,7 +337,7 @@ async function renderAdminDashboard() {
         <label class="full">Hero Headline <input class="input" id="set-hero-title" value="${state.settings.heroTitle || ''}"></label>
         <label class="full">Hero Sub-headline <input class="input" id="set-hero-sub" value="${state.settings.heroSub || ''}"></label>
       </div>
-      <button class="btn primary" id="btn-save-settings" style="margin-top:1rem">💾 Save Store & Hero Settings</button>
+      <button class="btn primary" id="btn-save-settings" style="margin-top:1rem">💾 Save Store Settings</button>
     </div>
 
     <!-- TAB 5: SECURITY & 2FA -->
@@ -407,30 +397,8 @@ async function renderAdminDashboard() {
     await autoSaveState();
   });
 
-  // Upload Top Hero Main Photo
-  document.getElementById('btn-upload-hero-img')?.addEventListener('click', async () => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    input.onchange = async () => {
-      if (input.files?.[0]) {
-        try {
-          const res = await uploadImageFile(input.files[0]);
-          document.getElementById('set-hero-img').value = res.url;
-          window.showToast('Hero photo uploaded!');
-        } catch (e) {
-          const webp = await compressImageToWebP(input.files[0]);
-          document.getElementById('set-hero-img').value = webp;
-          window.showToast('Hero photo saved locally');
-        }
-      }
-    };
-    input.click();
-  });
-
   // Save Store Settings
   document.getElementById('btn-save-settings')?.addEventListener('click', async () => {
-    state.settings.heroImg = document.getElementById('set-hero-img')?.value || state.settings.heroImg;
     state.settings.shopName = document.getElementById('set-shop')?.value || '';
     state.settings.whatsapp = document.getElementById('set-wa')?.value || '';
     state.settings.phone = document.getElementById('set-phone')?.value || '';
@@ -632,14 +600,14 @@ window.aiScanEditImg = async (id) => {
 };
 
 window.toggleFeatured = async (id) => {
-  state.products.forEach(p => {
-    if (p.id === id) p.featured = !p.featured;
-    else if (p.featured) p.featured = false; // ensure single main showcase item
-  });
-  await autoSaveState();
-  renderAdminDashboard();
-  window.renderCatalog();
-  if (window.renderHero) window.renderHero();
+  const p = state.products.find(item => item.id === id);
+  if (p) {
+    p.featured = !p.featured;
+    await autoSaveState();
+    renderAdminDashboard();
+    window.renderCatalog();
+    if (window.renderHero) window.renderHero();
+  }
 };
 
 window.toggleSold = async (id) => {
