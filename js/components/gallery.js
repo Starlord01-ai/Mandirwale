@@ -27,7 +27,7 @@ export function renderGallery() {
         <div class="gallery-col">
           ${col.map((img, i) => `
             <div class="gallery-card" onclick="window.openLightbox('${img}')">
-              <img src="${img}" alt="Customer Installation ${i+1}" loading="lazy">
+              <img src="${img}" alt="Customer Installation ${i+1}" loading="lazy" onerror="window.handleImgError(this)">
             </div>
           `).join('')}
         </div>
@@ -37,7 +37,7 @@ export function renderGallery() {
     <!-- Mobile Swipe Carousel -->
     <div class="gallery-swipe">
       <div class="swipe-stage" id="swipe-stage">
-        <img id="swipe-img" src="${images[0]}" alt="Installation Showcase" onclick="window.openLightbox(this.src)">
+        <img id="swipe-img" src="${images[0]}" alt="Installation Showcase" onclick="window.openLightbox(this.src)" onerror="window.handleImgError(this)">
         <div class="swipe-counter" id="swipe-counter">1 / ${images.length}</div>
       </div>
       <div class="swipe-dots" id="swipe-dots">

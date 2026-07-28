@@ -118,9 +118,14 @@ async function renderAdminDashboard() {
     <!-- TAB 1: PRODUCTS -->
     <div class="admin-tab-content active" id="tab-products">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;flex-wrap:wrap;gap:.5rem">
-        <button class="btn primary" id="btn-add-new-product">+ Add New Product</button>
-        <button class="btn danger" id="btn-bulk-delete" style="display:none">🗑 Delete Selected</button>
-        <button class="btn primary" id="btn-save-all-state">💾 Save All Changes</button>
+        <div style="display:flex;gap:.5rem">
+          <button class="btn primary" id="btn-add-new-product">+ Add New Product</button>
+          <button class="btn" onclick="window.resetToFreshDefaults()" title="Wipe local browser cache and restore clean default products">🔄 Reset Local Cache</button>
+        </div>
+        <div style="display:flex;gap:.5rem">
+          <button class="btn danger" id="btn-bulk-delete" style="display:none">🗑 Delete Selected</button>
+          <button class="btn primary" id="btn-save-all-state">💾 Save All Changes</button>
+        </div>
       </div>
 
       <!-- Add Product Form Container -->
@@ -178,7 +183,7 @@ async function renderAdminDashboard() {
             ${state.products.map(p => `
               <tr style="border-bottom:1px solid var(--line)">
                 <td style="padding:.6rem"><input type="checkbox" class="product-cb" data-id="${p.id}"></td>
-                <td style="padding:.6rem"><img src="${p.image}" width="40" height="40" style="object-fit:cover;border-radius:4px"></td>
+                <td style="padding:.6rem"><img src="${p.image}" width="40" height="40" style="object-fit:cover;border-radius:4px" onerror="window.handleImgError(this)"></td>
                 <td style="padding:.6rem"><strong>${p.name}</strong><br><span style="color:var(--muted);font-size:.72rem">${p.material}</span></td>
                 <td style="padding:.6rem">${p.category}</td>
                 <td style="padding:.6rem">₹${p.price ? p.price.toLocaleString('en-IN') : 'Request'}</td>
@@ -248,7 +253,7 @@ async function renderAdminDashboard() {
       <div style="max-height:45vh;overflow-y:auto">
         ${state.gallery.map((img, i) => `
           <div style="display:flex;align-items:center;gap:.6rem;padding:.4rem 0;border-bottom:1px solid var(--line)">
-            <img src="${img}" width="50" height="40" style="object-fit:cover;border-radius:4px">
+            <img src="${img}" width="50" height="40" style="object-fit:cover;border-radius:4px" onerror="window.handleImgError(this)">
             <span style="flex:1;font-size:.75rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${img}</span>
             <button class="btn small" onclick="window.moveGallery(${i}, -1)">↑</button>
             <button class="btn small" onclick="window.moveGallery(${i}, 1)">↓</button>
@@ -503,7 +508,7 @@ function renderExtractedPdfGrid() {
 
   grid.innerHTML = pendingPdfImages.map((img, i) => `
     <div style="position:relative;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#fff">
-      <img src="${img.dataUrl}" style="width:100%;height:90px;object-fit:cover">
+      <img src="${img.dataUrl}" style="width:100%;height:90px;object-fit:cover" onerror="window.handleImgError(this)">
       <div style="padding:.3rem;font-size:.65rem;text-align:center">Page ${img.pageNum}</div>
     </div>
   `).join('');

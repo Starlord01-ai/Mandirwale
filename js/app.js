@@ -33,9 +33,29 @@ window.showToast = (msg, duration = 3000) => {
   setTimeout(() => toast.classList.remove('show'), duration);
 };
 
+window.resetToFreshDefaults = async () => {
+  state.products = DEFAULT_STATE.products;
+  state.gallery = DEFAULT_STATE.gallery;
+  state.settings = DEFAULT_STATE.settings;
+  await saveLocalStore({
+    products: state.products,
+    gallery: state.gallery,
+    settings: state.settings
+  });
+  renderHero();
+  renderCatalog();
+  renderGallery();
+  window.showToast('Reset to fresh default products & images!');
+};
+
+// Global image fallback handler
+window.handleImgError = (imgEl) => {
+  imgEl.onerror = null;
+  imgEl.src = 'https://images.unsplash.com/photo-1609766857041-ed402ea8069a?q=80&w=800&auto=format&fit=crop';
+};
+
 // ── Application Initialization ─────────────────────────────────────────────
 async function initApp() {
-  // 1. Try loading from Cloudflare API serverless state
   const serverState = await fetchState();
   const localState = await loadLocalStore();
 
@@ -44,11 +64,18 @@ async function initApp() {
     state.gallery = serverState.gallery || DEFAULT_STATE.gallery;
     state.settings = serverState.settings || DEFAULT_STATE.settings;
   } else if (localState && Array.isArray(localState.products) && localState.products.length > 0) {
-    state.products = localState.products;
-    state.gallery = localState.gallery || DEFAULT_STATE.gallery;
-    state.settings = localState.settings || DEFAULT_STATE.settings;
+    // Sanity check: if localState contains broken image URLs, reset to default state
+    const hasBrokenUrl = localState.products.some(p => p.image && p.image.includes('photo-1567591414436'));
+    if (hasBrokenUrl) {
+      state.products = DEFAULT_STATE.products;
+      state.gallery = DEFAULT_STATE.gallery;
+      state.settings = DEFAULT_STATE.settings;
+    } else {
+      state.products = localState.products;
+      state.gallery = localState.gallery || DEFAULT_STATE.gallery;
+      state.settings = localState.settings || DEFAULT_STATE.settings;
+    }
   } else {
-    // Fallback to default initial state
     state.products = DEFAULT_STATE.products;
     state.gallery = DEFAULT_STATE.gallery;
     state.settings = DEFAULT_STATE.settings;
@@ -61,7 +88,7 @@ async function initApp() {
     settings: state.settings
   });
 
-  // 2. Render all components
+  // Render all components
   renderHero();
   renderCatalog();
   renderGallery();
@@ -69,7 +96,7 @@ async function initApp() {
   initLightbox();
   updateCartBadge();
 
-  // 3. Attach Global Event Listeners
+  // Global listeners
   document.getElementById('brand-link')?.addEventListener('click', () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });

@@ -89,7 +89,7 @@ export function renderCatalog() {
       ${paginated.map(p => `
         <div class="card ${p.featured ? 'is-featured' : ''}" onclick="window.openProductDetail('${p.id}')">
           <div class="thumb">
-            <img src="${p.image}" alt="${p.name}" loading="lazy">
+            <img src="${p.image}" alt="${p.name}" loading="lazy" onerror="window.handleImgError(this)">
             <span class="tag">${p.category || 'Mandir'}</span>
             ${p.sold ? '<span class="sold">SOLD OUT</span>' : ''}
           </div>

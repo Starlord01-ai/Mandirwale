@@ -24,7 +24,7 @@ export function renderHero() {
         </div>
       </div>
       <div class="hero-media fade-rise visible delay-1">
-        <img src="${s.heroImg || 'https://images.unsplash.com/photo-1609766857041-ed402ea8069a?q=80&w=800&auto=format&fit=crop'}" alt="Jainson Marble Showcase">
+        <img src="${s.heroImg || 'https://images.unsplash.com/photo-1609766857041-ed402ea8069a?q=80&w=800&auto=format&fit=crop'}" alt="Jainson Marble Showcase" onerror="window.handleImgError(this)">
         <div class="hero-badge">
           <strong>30+ Years Legacy</strong><br>
           <span style="opacity:.8;font-size:.72rem">Mangolpur Kalan Marble Market, Delhi</span>
@@ -54,7 +54,7 @@ export function renderHero() {
     ${featuredProduct ? `
     <div class="section" style="padding-bottom:0">
       <div class="spotlight-card fade-rise visible delay-3">
-        <img class="spotlight-img" src="${featuredProduct.image}" alt="${featuredProduct.name}">
+        <img class="spotlight-img" src="${featuredProduct.image}" alt="${featuredProduct.name}" onerror="window.handleImgError(this)">
         <div class="spotlight-copy">
           <div class="spotlight-label">✦ Featured Showcase Piece</div>
           <div class="spotlight-name">${featuredProduct.name}</div>
