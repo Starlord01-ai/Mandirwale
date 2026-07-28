@@ -35,6 +35,13 @@ body {
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 
+/* Image Fallback Background */
+img {
+  background: var(--stone);
+  color: var(--muted);
+  font-size: .75rem;
+}
+
 /* Typography */
 h1, h2, h3, h4,
 .section-title, .dialog-title, .gallery-headline,
@@ -339,26 +346,30 @@ h3 { font-size: 1.2rem; font-weight: 600; margin: 0; }
 .related-card-name { padding: .3rem .4rem; font-size: .68rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .related-card-price { padding: 0 .4rem .4rem; font-size: .68rem; color: var(--gold); font-weight: 700; }
 
-/* Modal & Drawers */
+/* Modal & Drawers — Fixed Scrollability */
 .modal {
-  position: fixed; inset: 0; z-index: 90; display: none; align-items: center; justify-content: center;
-  padding: 1rem; background: rgba(7, 22, 44, .72); backdrop-filter: blur(8px); overflow-y: auto;
+  position: fixed; inset: 0; z-index: 90; display: none;
+  align-items: flex-start; justify-content: center;
+  padding: 1.5rem 1rem; background: rgba(7, 22, 44, .72); backdrop-filter: blur(8px);
+  overflow-y: auto;
 }
 .modal.open { display: flex; }
 .dialog {
-  width: min(90vw, 700px); max-height: 90vh; overflow-y: auto; background: var(--paper);
-  border-radius: 8px; border: 1px solid rgba(184, 138, 45, .4); box-shadow: var(--shadow); margin: auto;
+  width: min(92vw, 850px); max-height: 88vh; background: var(--paper);
+  border-radius: 8px; border: 1px solid rgba(184, 138, 45, .4); box-shadow: var(--shadow);
+  margin: auto; display: flex; flex-direction: column; overflow: hidden;
 }
 .dialog-head {
   display: flex; justify-content: space-between; align-items: center; gap: 1rem;
-  padding: .9rem 1rem; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--paper); z-index: 2;
+  padding: .9rem 1.2rem; border-bottom: 1px solid var(--line); background: var(--paper); z-index: 2; flex-shrink: 0;
 }
 .dialog-title { font-weight: 900; letter-spacing: .08em; text-transform: uppercase; color: var(--ink); font-size: .95rem; }
-.dialog-body { padding: 1rem; }
+.dialog-body { padding: 1.2rem; overflow-y: auto; flex: 1; min-height: 0; }
 .dialog-foot {
-  padding: .8rem 1rem; border-top: 1px solid var(--line); display: flex; justify-content: flex-end;
-  gap: .5rem; flex-wrap: wrap; background: var(--paper); position: sticky; bottom: 0;
+  padding: .8rem 1.2rem; border-top: 1px solid var(--line); display: flex; justify-content: flex-end;
+  gap: .5rem; flex-wrap: wrap; background: var(--paper); flex-shrink: 0;
 }
+
 .detail-grid { display: grid; grid-template-columns: minmax(280px, .9fr) 1fr; gap: 1.2rem; }
 @media(max-width: 640px) { .detail-grid { grid-template-columns: 1fr; } }
 .detail-img { width: 100%; border-radius: 6px; background: var(--stone); max-height: 60vh; object-fit: cover; cursor: zoom-in; }
@@ -467,11 +478,11 @@ h3 { font-size: 1.2rem; font-weight: 600; margin: 0; }
 .chat-msg.bot { align-self: flex-start; background: var(--stone); color: var(--ink); border-bottom-left-radius: 2px; }
 .chat-foot { padding: .6rem; border-top: 1px solid var(--line); display: flex; gap: .4rem; }
 
-/* Admin Dashboard Tabs & Components */
-.admin-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: .5rem; margin-bottom: 1.2rem; border-bottom: 2px solid var(--line); padding-bottom: .8rem; }
+/* Admin Dashboard Tabs & Scrollable Content */
+.admin-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: .5rem; margin-bottom: 1rem; border-bottom: 2px solid var(--line); padding-bottom: .6rem; flex-shrink: 0; }
 .admin-tabs button { padding: .6rem .8rem; border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 4px 4px 0 0; font-weight: 700; font-size: .75rem; text-transform: uppercase; }
 .admin-tabs button.active { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-.admin-tab-content { display: none; }
+.admin-tab-content { display: none; overflow-y: auto; max-height: calc(75vh - 120px); padding-right: .3rem; }
 .admin-tab-content.active { display: block; }
 .attempts-bar { height: 4px; background: rgba(141,31,20,.12); border-radius: 2px; overflow: hidden; margin: .5rem 0; }
 .attempts-fill { height: 100%; background: linear-gradient(90deg, var(--gold), var(--gold2)); border-radius: 2px; transition: width .4s ease; }

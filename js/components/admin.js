@@ -96,9 +96,9 @@ async function renderAdminDashboard() {
 
   body.innerHTML = `
     <!-- Diagnostics Banner -->
-    <div style="background:var(--ink);color:var(--paper);padding:.8rem 1rem;border-radius:6px;margin-bottom:1rem;font-size:.8rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem">
+    <div style="background:var(--ink);color:var(--paper);padding:.8rem 1rem;border-radius:6px;margin-bottom:1rem;font-size:.8rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;flex-shrink:0">
       <div>
-        <strong>Storage Engine:</strong> <span style="color:var(--gold2)">${diag?.activeStorageEngine || 'Local IndexedDB'}</span> &nbsp;|&nbsp;
+        <strong>Storage Engine:</strong> <span style="color:var(--gold2)">${diag?.activeStorageEngine || 'Local Browser IndexedDB Fallback'}</span> &nbsp;|&nbsp;
         <strong>R2:</strong> ${diag?.r2Bound ? '✅ Bound' : '⚠️ Not Bound'} &nbsp;|&nbsp;
         <strong>KV:</strong> ${diag?.kvBound ? '✅ Bound' : '⚠️ Not Bound'} &nbsp;|&nbsp;
         <strong>Groq AI:</strong> ${diag?.groqConfigured ? '✅ Active' : '⚠️ Not Set'}
@@ -162,10 +162,10 @@ async function renderAdminDashboard() {
       </div>
 
       <!-- Products List -->
-      <div style="max-height:55vh;overflow-y:auto">
+      <div style="max-height:50vh;overflow-y:auto">
         <table style="width:100%;border-collapse:collapse;font-size:.82rem">
           <thead>
-            <tr style="background:var(--ink);color:var(--paper);text-align:left">
+            <tr style="background:var(--ink);color:var(--paper);text-align:left;position:sticky;top:0;z-index:2">
               <th style="padding:.6rem"><input type="checkbox" id="admin-select-all"></th>
               <th style="padding:.6rem">Image</th>
               <th style="padding:.6rem">Product Name</th>
@@ -220,7 +220,7 @@ async function renderAdminDashboard() {
         <div id="pdf-progress-text" style="margin-top:.6rem;font-size:.82rem;color:var(--gold);font-weight:700"></div>
 
         <!-- Extracted PDF Images Selection Grid -->
-        <div id="pdf-extracted-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:.6rem;margin-top:1rem;max-height:300px;overflow-y:auto"></div>
+        <div id="pdf-extracted-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:.6rem;margin-top:1rem;max-height:280px;overflow-y:auto"></div>
 
         <div id="pdf-batch-actions" style="display:none;margin-top:1rem;gap:.5rem">
           <button class="btn primary" id="btn-import-pdf-products">✅ Batch Add Selected Photos to Catalog</button>
@@ -318,6 +318,25 @@ async function renderAdminDashboard() {
     }
   });
 
+  // Save Store Settings
+  document.getElementById('btn-save-settings')?.addEventListener('click', async () => {
+    state.settings.shopName = document.getElementById('set-shop')?.value || '';
+    state.settings.whatsapp = document.getElementById('set-wa')?.value || '';
+    state.settings.phone = document.getElementById('set-phone')?.value || '';
+    state.settings.upiId = document.getElementById('set-upi')?.value || '';
+    state.settings.address = document.getElementById('set-address')?.value || '';
+    state.settings.heroTitle = document.getElementById('set-hero-title')?.value || '';
+    state.settings.heroSub = document.getElementById('set-hero-sub')?.value || '';
+
+    saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
+    try {
+      await saveState({ products: state.products, gallery: state.gallery, settings: state.settings });
+      window.showToast('Store settings saved!');
+    } catch (e) {
+      window.showToast('Store settings saved locally!');
+    }
+  });
+
   // Add Product Form Toggle
   document.getElementById('btn-add-new-product')?.addEventListener('click', () => {
     const f = document.getElementById('add-product-form-container');
@@ -347,6 +366,36 @@ async function renderAdminDashboard() {
       }
     };
     input.click();
+  });
+
+  // Gallery Photo Upload
+  document.getElementById('btn-upload-gal-photo')?.addEventListener('click', async () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = async () => {
+      if (input.files?.[0]) {
+        try {
+          const res = await uploadImageFile(input.files[0]);
+          document.getElementById('new-gal-url').value = res.url;
+          window.showToast('Gallery photo uploaded!');
+        } catch (e) {
+          const webp = await compressImageToWebP(input.files[0]);
+          document.getElementById('new-gal-url').value = webp;
+          window.showToast('Gallery photo compressed locally');
+        }
+      }
+    };
+    input.click();
+  });
+
+  document.getElementById('btn-add-gal-photo')?.addEventListener('click', () => {
+    const url = document.getElementById('new-gal-url')?.value;
+    if (!url) return;
+    state.gallery.unshift(url);
+    saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
+    renderAdminDashboard();
+    window.showToast('Added photo to customer showcase gallery!');
   });
 
   // Vision AI Scan
@@ -582,4 +631,20 @@ window.deleteProduct = (id) => {
   state.products = state.products.filter(item => item.id !== id);
   renderAdminDashboard();
   window.renderCatalog();
+};
+
+window.moveGallery = (index, delta) => {
+  const target = index + delta;
+  if (target >= 0 && target < state.gallery.length) {
+    const item = state.gallery.splice(index, 1)[0];
+    state.gallery.splice(target, 0, item);
+    saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
+    renderAdminDashboard();
+  }
+};
+
+window.deleteGallery = (index) => {
+  state.gallery.splice(index, 1);
+  saveLocalStore({ products: state.products, gallery: state.gallery, settings: state.settings });
+  renderAdminDashboard();
 };
